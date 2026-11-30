@@ -354,7 +354,7 @@ describe('sessions.fork', () => {
     },
   )
 
-  it('cuts exactly at a completed turn and retains cwd without source lineage', async () => {
+  it('cuts exactly at a completed turn and records the source lineage with cwd', async () => {
     const ctx = await composed()
     const source = await liveAgent(ctx, 'session-source', 2)
     const response = await (await remote(ctx)).fork(request({ sessionId: source.id, atSeq: 2 }))
@@ -364,7 +364,8 @@ describe('sessions.fork', () => {
     expect(child?.snapshotEvents().map(event => event.type)).toEqual([
       'turn/start', 'user/message', 'turn/end', 'session/end-seed',
     ])
-    expect(child?.header.parentSession).toBeUndefined()
+    expect(child?.header.parentSession).toBe(source.id)
+    expect(child?.header.origin).toBeUndefined()
     expect(child?.header.cwd).toBe('/proj')
     await ctx.fiber.dispose()
   })
@@ -408,7 +409,7 @@ describe('sessions.fork', () => {
       cwd: '/proj',
     })
     expect(ctx.sessions.get(response.value.sessionId)?.header.origin).toBeUndefined()
-    expect(ctx.sessions.get(response.value.sessionId)?.header.parentSession).toBeUndefined()
+    expect(ctx.sessions.get(response.value.sessionId)?.header.parentSession).toBe(grandchild.id)
     await ctx.fiber.dispose()
   })
 
@@ -464,7 +465,7 @@ describe('sessions.fork', () => {
       cwd: '/proj',
     })
     expect(ctx.sessions.get(response.value.sessionId)?.header.origin).toBeUndefined()
-    expect(ctx.sessions.get(response.value.sessionId)?.header.parentSession).toBeUndefined()
+    expect(ctx.sessions.get(response.value.sessionId)?.header.parentSession).toBe(sourceId)
     await ctx.fiber.dispose()
   })
 

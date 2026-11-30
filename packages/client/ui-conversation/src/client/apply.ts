@@ -44,6 +44,11 @@ import type { EnterBehaviorRowInjected } from './settings/EnterBehaviorRow.tsx'
 import { ConversationRoot } from './skeleton/ConversationRoot.tsx'
 import { ConversationContent } from './skeleton/ConversationContent.tsx'
 import { ConversationPanel } from './skeleton/ConversationPanel.tsx'
+import { PaneDeck } from './panes/deck.ts'
+import type { PaneDeckInjected } from './panes/PaneDeck.tsx'
+import { ClosePaneAction, SideChatAction } from './panes/PaneActions.tsx'
+import type { ClosePaneActionInjected, SideChatActionInjected } from './panes/PaneActions.tsx'
+import { PANES_NS, en as panesEn, zh as panesZh } from './panes/panes-locale.ts'
 import { ConversationHeader } from './skeleton/ConversationHeader.tsx'
 import { ConversationSession, ConversationSessionHeader } from './skeleton/ConversationSession.tsx'
 import { InputBar } from './skeleton/InputBar.tsx'
@@ -158,6 +163,10 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
   const fileUploadLimit = config.maxConcurrentFileUploads
   const workspaceNavigation = ctx.get('uiWorkspace') as WorkspaceNavigation
   const uiConversation = new UiConversation(ctx, sessions)
+  const paneDeck = new PaneDeck(sessions, (sessionId) => {
+    workspaceNavigation.openSession(sessionId)
+  })
+  ctx.effect(() => () => { paneDeck.dispose() }, 'ui-conversation: pane deck')
   uiConversation.userText.register(sessionReferenceRule)
   uiConversation.userText.register(collapseWhitespaceRule)
   uiConversation.userText.register(trimWhitespaceRule)
@@ -184,6 +193,7 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
   })
 
   ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'ui-conversation: dictionaries')
+  ctx.effect(() => ctx.locale.register(PANES_NS, { zh: panesZh, en: panesEn }), 'ui-conversation: pane dictionaries')
   const t = ctx.locale.bind(NS)
   const conversationStore = createConversationStore()
   const submissionPolicy = new ComposerSubmissionPolicy(
@@ -574,7 +584,9 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
     yield slots.register({
       name: 'main',
       key: 'conversation',
+      locale: PANES_NS,
       children: { 'main.conversation': { kind: 'single', scope: 'session-maybe', inject: shellInjected } },
+      inject: (): PaneDeckInjected => ({ panes: paneDeck.faceOf() }),
     }, ConversationPanel)
     yield registerConversationRoot()
     yield registerConversationContent()
@@ -583,6 +595,27 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
     yield registerSessionHeader()
     yield registerComposerBar()
   })
+
+  // Every pane's header offers a side chat derived from its own conversation;
+  // a side pane additionally offers closing itself.
+  ctx.effect(() => slots.inject('conversation.session.header.actions', () => slots.register({
+    name: 'conversation.session.header.actions',
+    id: 'side-chat',
+    locale: PANES_NS,
+    inject: (sessionId: SessionId): SideChatActionInjected => ({
+      openSide: () => { paneDeck.faceOf().openSide(sessionId) },
+    }),
+  }, SideChatAction)), 'ui-conversation: side-chat action')
+
+  ctx.effect(() => slots.inject('conversation.session.header.actions', () => slots.register({
+    name: 'conversation.session.header.actions',
+    id: 'close-pane',
+    locale: PANES_NS,
+    inject: (sessionId: SessionId): ClosePaneActionInjected => ({
+      side: paneDeck.isSide(sessionId),
+      close: () => { paneDeck.closeSession(sessionId) },
+    }),
+  }, ClosePaneAction)), 'ui-conversation: close-pane action')
 
   ctx.plugin(ConversationController, {
     input: inputHub,

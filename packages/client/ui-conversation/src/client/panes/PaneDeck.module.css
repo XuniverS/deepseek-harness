@@ -1,0 +1,72 @@
+/* Conversation pane deck: window bar, main pane, and side panes. */
+.deck {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  background: var(--dsw-alias-bg-base);
+}
+
+.row {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.row[data-pane-row] {
+  scrollbar-width: thin;
+}
+
+.pane {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-width: 360px;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.pane[data-pane-side] {
+  flex: 0 1 44%;
+  min-width: 320px;
+  max-width: calc(100% - 360px);
+  border-left: 0.5px solid var(--dsw-alias-border-l3);
+  box-shadow: -8px 0 18px rgb(0 0 0 / 4%);
+  background: var(--dsw-alias-bg-base);
+}
+
+/* The conversation frame fills each pane; its own 100% height stays inside
+   the flex item so a narrow pane scrolls its body rather than the row. */
+.pane > * {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+
+/* Draggable divider between the main pane and its one side pane. */
+.splitter {
+  flex: none;
+  width: 15px;
+  margin: 0 -7px;
+  position: relative;
+  z-index: 6;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.splitter::after {
+  content: '';
+  position: absolute;
+  inset: 0 7px;
+  background: transparent;
+  transition: background var(--ds-transition-duration-slow, 0.2s ease);
+}
+
+.splitter:hover::after,
+.splitter:active::after {
+  background: var(--dsw-alias-state-business-primary, #4d6bfe);
+}

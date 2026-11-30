@@ -285,6 +285,11 @@ export class SessionCommandController {
         meta: {
           ...(source.header.cwd === undefined ? {} : { cwd: source.header.cwd }),
           isSeeded: true,
+          // Durable fork lineage: the child inherits this Session's context, so
+          // project graphs can draw the directed source → derived edge even
+          // after a restart. `origin` stays unset, so navigation and subagent
+          // trees keep treating the child as an ordinary conversation.
+          parentSession: request.sessionId,
           ...(composition.agentPreset === undefined
             ? {}
             : { agentPreset: composition.agentPreset }),

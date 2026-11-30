@@ -1,12 +1,11 @@
-/** Root-scoped main occupant; Session binding belongs to its Conversation child. */
-import type { PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
-import type {} from '../contract/slots.ts'
+/** Root-scoped main occupant; the deck binds the current and side Session conversations. */
+import { PaneDeck, type PaneDeckProps } from '../panes/PaneDeck.tsx'
 
 /**
- * Render the Conversation with optional current-Session binding.
- * @param props - main-slot inputs and the declared Conversation renderer.
- * @returns the Conversation subtree.
+ * Render the conversation deck.
+ * @param props - main-slot inputs, the Conversation renderer, deck face, and copy.
+ * @returns the deck subtree.
  */
-export function ConversationPanel({ renderSlot }: PropsRuntime<'main'> & PropsRenderSlots<'main.conversation'>) {
-  return renderSlot('main.conversation', {})
+export function ConversationPanel(props: PaneDeckProps) {
+  return <PaneDeck {...props} />
 }
