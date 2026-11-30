@@ -13,7 +13,7 @@
 | `origin/master` | GitHub 上游 | 只读，不推送；上游更新只允许合进 `master` |
 | `dsh-sidepane` | 历史别名 | 已冻结，不再提交，仅用于追溯 |
 
-不变式：**每轮合并完成后，`master` 与 `dev` 必须指向同一个 commit（`git rev-parse master dev` 相同），工作区干净。**
+不变式：**每轮合并验收后、没有进行中的 `dev` 开发时，`master` 与 `dev` 必须指向同一个 commit（`git rev-parse master` 与 `git rev-parse dev` 相同），工作区干净。**
 
 ## 2. 工作树
 
@@ -127,7 +127,15 @@ git merge --no-ff origin/master
 
 - 冲突保留二开 hunk，其余接受上游；判断不了就 `git merge --abort` 并上报。
 - 禁止 `git branch -f master origin/master`、禁止 `git reset --hard origin/master`，这会丢掉二开提交。
-- 上游合并并验收后，如果 `dev` 没有独有提交且工作区干净，再 `git checkout dev && git merge --ff-only master`；`dev` 正在开发时不要动它。
+- 上游合并并验收后，如果 `dev` 没有独有提交且工作区干净，再同步 `dev`；`dev` 正在开发时不要动它：
+
+```bash
+git -C ../deepseek-harness-dev status --porcelain   # 必须为空
+git log master..dev --oneline                        # 必须为空
+git -C ../deepseek-harness-dev merge --ff-only master
+```
+
+不要在主工作树 `git checkout dev`：`dev` 已被 dev 工作树占用。
 
 ## 9. 冲突处理
 
