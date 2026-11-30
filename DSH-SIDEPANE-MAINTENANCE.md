@@ -1,3 +1,5 @@
+> 分支模型已更新：`master` 为集成分支，`dev` 为开发分支，详见 `DSH-AGENT-GUIDE.md`。本文件中 `dsh-sidepane` 的流程仅作历史参考。
+
 # DSH 二开维护手册（侧窗格 / 项目图谱）
 
 本文以 `DSH_MAIN_WORKTREE`、`DSH_FEATURE_WORKTREE` 和 `DSH_BUILD_TOOLS` 表示主工作树、开发工作树和构建工具目录。请按本机布局设置这些环境变量。 `DSH_ARCHIVE_DIR` 指向本机的安装包归档目录。
