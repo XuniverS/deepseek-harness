@@ -1,7 +1,7 @@
 /** Header buttons on every conversation pane: derive a side chat, or close this side pane. */
 import type { ReactNode } from 'react'
-import { Button, IconBranchOutlineRegular, IconCloseOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import { Button, IconBranchOutlineRegular, IconCloseOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import css from './PaneActions.module.css'
 
 /** Action face injected into the side-chat header button. */

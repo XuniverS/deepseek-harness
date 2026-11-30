@@ -3,7 +3,7 @@
 /** Dictionary namespace owned by the pane deck. */
 export const PANES_NS = 'conversation.panes'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** Pane deck chrome, side actions, and project graph copy. */
     'conversation.panes': keyof typeof zh

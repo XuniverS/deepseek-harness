@@ -1,8 +1,8 @@
 /** Obsidian-style project graph over the deck: conversations as nodes, context inheritance as lines. */
 import { useEffect, useState, type ReactNode } from 'react'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
-import { Button, IconCloseOutlineRegular, IconBranchOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { Button, IconCloseOutlineRegular, IconBranchOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import {
   layoutProjectGraph, relationsOf, type ProjectGraph, type ProjectGraphNode, type ProjectGraphNodeBox,
 } from './project-graph.ts'
@@ -93,7 +93,7 @@ export function ProjectGraphOverlay(props: ProjectGraphOverlayProps): ReactNode 
                       <path d="M 0 0 L 10 5 L 0 10 z" className={css.arrowBackward} />
                     </marker>
                   </defs>
-                  {props.graph.edges.map(edge => {
+                  {props.graph.edges.map((edge) => {
                     const from = boxesById.get(edge.from)
                     const to = boxesById.get(edge.to)
                     if (from === undefined || to === undefined) return null

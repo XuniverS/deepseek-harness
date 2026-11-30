@@ -81,13 +81,13 @@ export class PaneDeck {
     this.store = createSnapshotStore<PaneDeckState>(EMPTY)
     this.face = {
       state: this.store,
-      openSide: sessionId => { void this.openSide(sessionId) },
-      openSession: sessionId => { this.openSession(sessionId) },
-      close: paneId => { this.close(paneId) },
-      closeSession: sessionId => { this.closeSession(sessionId) },
+      openSide: (sessionId) => { void this.openSide(sessionId) },
+      openSession: (sessionId) => { this.openSession(sessionId) },
+      close: (paneId) => { this.close(paneId) },
+      closeSession: (sessionId) => { this.closeSession(sessionId) },
       closeAll: () => { this.closeAll() },
       isSide: sessionId => this.isSide(sessionId),
-      reconcileMain: mainSessionId => { this.reconcileMain(mainSessionId) },
+      reconcileMain: (mainSessionId) => { this.reconcileMain(mainSessionId) },
       reference: paneId => this.references.get(paneId),
       dismissError: () => { this.patch({ error: undefined }) },
     }
@@ -178,7 +178,7 @@ export class PaneDeck {
 
   private async forkOrCreate(parentSessionId: SessionId): Promise<SessionId> {
     try {
-      return await this.sessions.fork({ sessionId: parentSessionId, increaseTitle: true })
+      return await this.sessions.fork({ sessionId: parentSessionId, increaseTitle: true, origin: 'side' })
     } catch (error) {
       // A conversation the Host cannot fork still deserves a side pane; an
       // empty child in the same directory connects by lineage but not context.
@@ -208,7 +208,7 @@ export class PaneDeck {
   }
 
   private patch(next: Partial<PaneDeckState>): void {
-    this.store.update(draft => {
+    this.store.update((draft) => {
       if (next.panes !== undefined) draft.panes = next.panes
       if (next.opening !== undefined) draft.opening = next.opening
       if ('error' in next) draft.error = next.error

@@ -3,8 +3,8 @@ import type { ReactNode } from 'react'
 import {
   Button, IconBranchOutlineRegular, IconCloseOutlineRegular, IconCopyOutlineRegular,
   IconLayersOutlineRegular, PathLabel, StateDot, Tooltip, useClipboardCopy,
-} from '@deepseek-ai/dsh-client-ui-primitives'
-import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
 import css from './PaneTopBar.module.css'
 
 /** Inputs of the deck's window bar. */

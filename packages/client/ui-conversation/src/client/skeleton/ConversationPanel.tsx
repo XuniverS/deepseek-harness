@@ -1,5 +1,6 @@
 /** Root-scoped main occupant; the deck binds the current and side Session conversations. */
 import { PaneDeck, type PaneDeckProps } from '../panes/PaneDeck.tsx'
+import type {} from '../contract/slots.ts'
 
 /**
  * Render the conversation deck.

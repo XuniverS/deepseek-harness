@@ -7,7 +7,7 @@
  * always names the leftmost pane and shows its session path.
  */
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
-import type { InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { workspaceTitleOf } from '@deepseek-ai/dsh-util-workspace-path'
@@ -115,7 +115,7 @@ export function PaneDeck({ panes, renderSlot, SessionProvider, useSessions, t }:
           <div className={css.splitter} role="separator" aria-orientation="vertical"
             aria-label={t('bar.resize')} onPointerDown={startResize} />
         )}
-        {deck.panes.map(pane => {
+        {deck.panes.map((pane) => {
           const reference = panes.reference(pane.id)
           return (
             <section
