@@ -53,7 +53,7 @@ grep -q "productName: 'DSH'" apps/desktop/scripts/electron-builder-config.mjs
 # 6. 类型检查 + 单测
 pnpm exec tsc -b packages/client/ui-conversation/tsconfig.client.json
 pnpm exec tsc -p tsconfig.client.json
-pnpm --filter @deepseek-ai/dsh-client-ui-conversation test
+pnpm exec vitest run packages/client/ui-conversation
 
 # 7. 打包（不要先跑 prepare:desktop，会因缺 .env.macos 失败）
 pnpm run package:desktop:mac:arm64:unsigned > /tmp/dsh-daily-package.log 2>&1
