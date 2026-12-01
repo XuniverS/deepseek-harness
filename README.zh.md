@@ -8,6 +8,24 @@ DeepSeek Harness（`dsh`）是由 [DeepSeek AI](https://deepseek.com) 开发的�
 
 文档：[https://deepseek-harness.github.io/deepseek-harness/](https://deepseek-harness.github.io/deepseek-harness/)
 
+这个分支给桌面端加入了多层侧聊。选中一段文字即可在新的一栏中提问，也可以在侧聊中再次划词，继续深入。项目图谱把每个会话与它的来源相连，界面可选两栏、三栏或四栏。
+
+<a id="download-for-mac"></a>
+
+## 下载 Mac 版
+
+[**下载适用于 Apple 芯片 Mac 的 DSH（.dmg）**](https://github.com/XuniverS/deepseek-harness/releases/latest/download/DSH-mac-arm64.dmg) · [SHA-256 校验文件](https://github.com/XuniverS/deepseek-harness/releases/latest/download/SHA256SUMS.txt)
+
+将两个文件存放在同一文件夹，在该文件夹中执行以下命令，确认输出为 `DSH-mac-arm64.dmg: OK`。
+
+```sh
+shasum -a 256 -c SHA256SUMS.txt
+```
+
+打开磁盘映像，将 **DSH.app** 拖入「应用程序」，再打开已安装的 App。此构建使用 ad hoc 签名，未经 Apple 公证。如果 macOS 在首次打开时提示无法验证开发者，请核对下载来源与校验和。确认信任此版本后，可在「系统设置 → 隐私与安全性」中仅对 DSH 选择「仍要打开」。保留系统的安全检查。[Apple 关于打开下载 App 的说明](https://support.apple.com/102445)
+
+如需使用自己的模型，打开「设置 → 模型 → 添加模型提供商」，选择第三方服务或填写自定义 OpenAI 兼容端点，并配置相应凭证。[模型配置指南](docs/user/guide/providers.zh.md)
+
 ## 开发者预览
 
 DeepSeek Harness 处于 _开发者预览_ 阶段，正在快速迭代。**未来将出现破坏兼容性的变更。**
@@ -20,7 +38,7 @@ DeepSeek Harness 处于 _开发者预览_ 阶段，正在快速迭代。**未来
 
 ### 通过 `npm` 运行
 
-安装 `Node.js`，然后运行：
+如需使用 DeepSeek AI 官方发布的版本，安装 `Node.js` 后运行：
 
 ```sh
 npx @deepseek-ai/dsh web
@@ -32,10 +50,10 @@ npx @deepseek-ai/dsh web
 
 ### 从源码运行
 
-如需从仓库源码运行：
+如需从本分支源码运行：
 
 ```sh
-git clone https://github.com/deepseek-ai/deepseek-harness.git
+git clone https://github.com/XuniverS/deepseek-harness.git
 cd deepseek-harness
 pnpm install
 pnpm run build

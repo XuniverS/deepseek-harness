@@ -8,6 +8,22 @@ It is built on an **everything-is-a-plugin** architecture and powered by [Cordis
 
 Documentation: [https://deepseek-harness.github.io/deepseek-harness/](https://deepseek-harness.github.io/deepseek-harness/)
 
+This fork adds side chats to the desktop app. Select a passage to ask about it in a new column, then select text in that chat to go one level deeper. The project graph links each conversation to its source. You can display two, three, or four columns.
+
+## Download for Mac
+
+[**Download DSH for Mac with Apple silicon (.dmg)**](https://github.com/XuniverS/deepseek-harness/releases/latest/download/DSH-mac-arm64.dmg) · [SHA-256 checksums](https://github.com/XuniverS/deepseek-harness/releases/latest/download/SHA256SUMS.txt)
+
+Save both files in the same folder. Run the following command from that folder and confirm it reports `DSH-mac-arm64.dmg: OK`.
+
+```sh
+shasum -a 256 -c SHA256SUMS.txt
+```
+
+Open the disk image, drag **DSH.app** to **Applications**, then open the installed app. This build uses an ad hoc signature and has no Apple notarization. If macOS blocks the first launch because it cannot verify the developer, check the download and its checksum. If you trust the release, choose **System Settings → Privacy & Security → Open Anyway** for DSH. Keep Gatekeeper enabled. [Apple’s guide to opening downloaded apps](https://support.apple.com/102445)
+
+To use your own model, open **Settings → Models → Add model provider**. Choose a third-party provider or enter a custom OpenAI-compatible endpoint and configure its credentials. [Model configuration guide](docs/user/guide/providers.md)
+
 ## Developer preview
 
 DeepSeek Harness is in _developer preview_ and iterating rapidly. **THERE WILL BE COMPATIBILITY-BREAKING CHANGES.**
@@ -18,7 +34,7 @@ Review the [safety notice](SAFETY.md) before running the project.
 
 ### Run from `npm`
 
-Install `Node.js`, then run:
+For the upstream DeepSeek AI release, install `Node.js` and run:
 
 ```sh
 npx @deepseek-ai/dsh web
@@ -28,10 +44,10 @@ The command starts the Web UI at `http://127.0.0.1:3080` by default and opens it
 
 ### Run from source
 
-To run from a repository checkout:
+To run this fork from a source checkout:
 
 ```sh
-git clone https://github.com/deepseek-ai/deepseek-harness.git
+git clone https://github.com/XuniverS/deepseek-harness.git
 cd deepseek-harness
 pnpm install
 pnpm run build
