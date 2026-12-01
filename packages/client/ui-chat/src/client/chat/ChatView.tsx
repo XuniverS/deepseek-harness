@@ -80,23 +80,56 @@ export function ChatView({
         ...(target.path === undefined ? {} : { path: resolveFilePath(target.path) }) } }
     }
   }), [getTriggerProps, resolveFilePath, sessionId])
-  const order = useChat(s => s.order)
-  const groupedEntries = useConversation(snapshot => snapshot.views.grouped('chat')?.entries)
-  const entries = useMemo<readonly RenderEntry[]>(() => groupedEntries
-    ?? order.map(key => ({ kind: 'node', key: key as NodeKey })), [groupedEntries, order])
+  const side = useSessions(s => s.byId[sessionId]?.origin === 'side')
+  const loadedOrder = useChat(s => s.order)
   const nodeStore = useChat(s => s.nodes)
+  // A loaded window is a contiguous suffix. Once the latest inherited marker
+  // enters it, the child has no earlier transcript pages of its own.
+  const dividerKey = useMemo(() => side
+    ? loadedOrder.findLast(key => nodeStore.get(key)?.kind === 'inherited-history') : undefined,
+  [side, loadedOrder, nodeStore])
+  const divider = useChat(s => dividerKey === undefined ? undefined : s.nodes.get(dividerKey))
+  const order = useMemo(() => {
+    if (!side) return loadedOrder
+    return loadedOrder.filter((key) => {
+      const node = nodeStore.get(key)
+      if (node === undefined || (divider !== undefined && node.anchorSeq <= divider.anchorSeq)) return false
+      // A cut inside a parent Turn synthesizes tool results and a forked Turn
+      // ending after the marker. They still belong to that parent's Turn.
+      const location = node.location
+      return !((location.kind === 'turn' || location.kind === 'step') && location.turn.end?.data.reason.kind === 'forked')
+    })
+  }, [side, loadedOrder, nodeStore, divider])
+  const visible = useMemo(() => side ? new Set(order) : undefined, [side, order])
+  const grouped = useConversation(snapshot => side ? snapshot.views.grouped('chat') : undefined)
+  const groupedEntries = useConversation(snapshot => snapshot.views.grouped('chat')?.entries)
+  const entries = useMemo<readonly RenderEntry[]>(() => {
+    if (!groupedEntries) return order.map(key => ({ kind: 'node', key: key as NodeKey }))
+    if (!visible) return groupedEntries
+    // Groups contain one Turn's consecutive process Nodes; the divider is a
+    // root entry and the fork's closing Turn is excluded as a whole.
+    return groupedEntries.filter((entry) => {
+      if (entry.kind === 'node') return visible.has(entry.key)
+      const first = grouped?.groupSource(entry.key).getSnapshot()?.members[0]
+      return first !== undefined && visible.has(first.key)
+    })
+  }, [grouped, groupedEntries, order, visible])
   const deferCompletedTurns = usePresentation(policy => policy.collapseTiming === 'next-input')
   const transcriptView = usePresentation(policy => policy.mode)
   // The rail's items are accumulated in the Chat snapshot, so this selector is
   // both the data and its change signal: the array identity moves only when a
   // Turn enters, leaves, or changes its preview.
-  const turnNavigationItems = useChat(s => s.navigation.items())
+  const loadedNavigation = useChat(s => s.navigation.items())
+  const turnNavigationItems = useMemo(() => visible === undefined ? loadedNavigation
+    : loadedNavigation.filter(item => visible.has(item.anchorKey)), [visible, loadedNavigation])
   // Host-computed whole-log outline; the merge is view-layer only (the
   // conversation snapshot never carries projection values).
   const turnOutline = useProjection('turnOutline')
   const railItems = useMemo(
-    () => mergeTurnRailItems(turnNavigationItems, turnOutline),
-    [turnNavigationItems, turnOutline],
+    // The whole-log outline can contain an ancestor's private preview even
+    // before the child's inherited marker has paged in.
+    () => mergeTurnRailItems(turnNavigationItems, side ? undefined : turnOutline),
+    [turnNavigationItems, side, turnOutline],
   )
   const inbox = useProjection('inbox') as InboxState | undefined
   // Workspace root off the session list row: path summaries display relative to it.
@@ -138,10 +171,10 @@ export function ChatView({
   }, [running, deferCompletedTurns])
   const openState = useSession(s => s.openState)
   const openError = useSession(s => s.openError)
-  const hasMore = useSession(s => s.hasMore)
+  const hasMore = useSession(s => s.hasMore) && divider === undefined
   const loadingOlder = useSession(s => s.loadingOlder)
   const historyLoadStatus = useSession(s => s.historyLoadStatus)
-  const historyWasPartial = useSession(s => s.historyWasPartial)
+  const historyWasPartial = useSession(s => s.historyWasPartial) && divider === undefined
   const [fileOpenError, setFileOpenError] = useState<{ path: string; message: string } | null>(null)
   const [fileOpenBusy, setFileOpenBusy] = useState(false)
   // Close/retry must ignore a settlement that started before the latest

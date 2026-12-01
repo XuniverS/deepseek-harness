@@ -241,6 +241,13 @@ function emptySessions() {
   return bindSnapshotSelector(store)
 }
 
+function sideSessions() {
+  const row = { id: SID, displayTitle: 'child', origin: 'side' as const, updatedAt: 0, running: false, retainedBy: {}, blank: false }
+  return bindSnapshotSelector(createSnapshotStore<SessionListState>({
+    ids: [SID], byId: { [SID]: row }, phase: 'ready', projectionsBySession: {},
+  }))
+}
+
 function emptyWorkspaces() {
   const store = createSnapshotStore<WorkspaceSnapshot>({
     items: [], archivedSessionIds: [], pinnedSessionIds: [], state: 'idle', phase: 'ready', error: null,
@@ -3833,6 +3840,61 @@ describe('ChatView', () => {
     expect(inherited.compareDocumentPosition(separator) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(separator.compareDocumentPosition(own) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(separator.querySelector('[data-icon="dsw-icon-branch-outline-regular"]')).not.toBeNull()
+  })
+
+  it('shows only the current side conversation after reopening or paging across its fork cut', () => {
+    const own = user(8, 'locally authored question')
+    const tail = chatSnapshotFixture({ nodes: [own] })
+    const base = chatSnapshotFixture({ nodes: [user(1, 'grandparent text'), user(4, 'parent text'), own] })
+    const divider: ChatNode<'inherited-history'> = {
+      key: 'fixture:inherited-history', id: 'inherited-history',
+      target: 'chat', kind: 'inherited-history', anchorSeq: 6, visibility: 'visible', location: { kind: 'session' }, data: {},
+    }
+    const full = new ChatSnapshotBuilder().replace({ nodes: [...base.nodes.values(), divider], timeline: base.timeline })
+    const h = makeHarness({}, { hasMore: true, historyWasPartial: true }, tail)
+    const useSessions = sideSessions()
+    const view = render(<h.ChatView {...h.props} useSessions={useSessions} />)
+    expect(view.getByText('locally authored question')).toBeTruthy()
+    expect(view.container.querySelector('[data-chat-history]')).not.toBeNull()
+    act(() => { h.set({ chat: full }) })
+    expect(view.queryByText('grandparent text')).toBeNull()
+    expect(view.queryByText('parent text')).toBeNull()
+    expect(view.queryByRole('separator', { name: '以上为继承的历史消息' })).toBeNull()
+    expect(view.container.querySelector('[data-chat-history]')).toBeNull()
+    expect(view.getByText('locally authored question')).toBeTruthy()
+    expect(full.nodes.values().some(node => node.kind === 'inherited-history')).toBe(true)
+    view.unmount()
+    const reopened = render(<h.ChatView {...h.props} useSessions={useSessions} />)
+    expect(reopened.queryByText('parent text')).toBeNull()
+    expect(reopened.getByText('locally authored question')).toBeTruthy()
+  })
+
+  it('starts a new side transcript empty even when the parent Turn was closed after a mid-Turn fork', () => {
+    const base = chatSnapshotFixture({
+      nodes: [userInTurn(1, 'parent prompt', 1), reasoningAssistant(3, 'inherited reasoning'),
+        assistant(6, 'synthetic parent tail')],
+      turnTimings: new Map([[1, { startTime: 0 }]]), turnEnds: new Map([[1, 7]]),
+      turnEndReasons: new Map([[1, { kind: 'forked' }]]),
+    })
+    const divider: ChatNode<'inherited-history'> = {
+      key: 'fixture:inherited-history', id: 'inherited-history', target: 'chat', kind: 'inherited-history',
+      anchorSeq: 5, visibility: 'visible', location: { kind: 'session' }, groupTree: 'turn', data: {},
+    }
+    const source = new ChatSnapshotBuilder().replace({ nodes: [...base.nodes.values(), divider], timeline: base.timeline })
+    const groups = new ConversationGroupStore<ProcessGroupData>()
+    const chat = installGroupedSnapshot(new ChatSnapshotBuilder(), new ProcessState(), groups, source)
+    const h = makeHarness({}, { hasMore: true, historyWasPartial: true }, chat)
+    h.setGrouped(groups)
+    h.setOutline([
+      { turn: 0, seq: 0, prompt: 'grandparent prompt', response: '' },
+      { turn: 1, seq: 1, prompt: 'parent prompt', response: 'synthetic parent tail' },
+    ])
+    const view = render(<h.ChatView {...h.props} useSessions={sideSessions()} />)
+    expect(view.container.querySelector('[data-chat-flow]')?.textContent).toBe('')
+    expect(view.container.querySelector('[data-process-activity]')).toBeNull()
+    expect(view.queryByText('parent prompt')).toBeNull()
+    expect(view.queryByRole('navigation')).toBeNull()
+    expect(chat.nodes.values().some(node => node.kind === 'assistant-step')).toBe(true)
   })
 
   it('disables fork when the indexed Turn has a later steering Node', () => {
