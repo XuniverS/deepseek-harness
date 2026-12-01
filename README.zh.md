@@ -14,15 +14,17 @@ DeepSeek Harness（`dsh`）是由 [DeepSeek AI](https://deepseek.com) 开发的�
 
 ## 下载 Mac 版
 
-[**下载适用于 Apple 芯片 Mac 的 DSH（.dmg）**](https://github.com/XuniverS/deepseek-harness/releases/latest/download/DSH-mac-arm64.dmg) · [SHA-256 校验文件](https://github.com/XuniverS/deepseek-harness/releases/latest/download/SHA256SUMS.txt)
+[**下载适用于 Apple 芯片 Mac 的 DSH（.dmg）**](https://github.com/XuniverS/deepseek-harness/releases/latest/download/DSH-mac-arm64.dmg)
 
-将两个文件存放在同一文件夹，在该文件夹中执行以下命令，确认输出为 `DSH-mac-arm64.dmg: OK`。
+打开磁盘映像，将 **DSH.app** 拖入「应用程序」，再打开已安装的 App。
+
+此构建使用 ad hoc 签名，未经 Apple 公证。如果 macOS 在首次打开时提示无法验证开发者，请确认 DSH 来自本仓库。信任此版本后，可在「系统设置 → 隐私与安全性」中仅对 DSH 选择「仍要打开」。保留系统的安全检查。[Apple 关于打开下载 App 的说明](https://support.apple.com/102445)
+
+**如需校验下载文件**，将校验文件存放在 DMG 所在文件夹。在该文件夹中运行以下命令，确认输出为 `DSH-mac-arm64.dmg: OK`。[SHA-256 校验文件](https://github.com/XuniverS/deepseek-harness/releases/latest/download/SHA256SUMS.txt)
 
 ```sh
 shasum -a 256 -c SHA256SUMS.txt
 ```
-
-打开磁盘映像，将 **DSH.app** 拖入「应用程序」，再打开已安装的 App。此构建使用 ad hoc 签名，未经 Apple 公证。如果 macOS 在首次打开时提示无法验证开发者，请核对下载来源与校验和。确认信任此版本后，可在「系统设置 → 隐私与安全性」中仅对 DSH 选择「仍要打开」。保留系统的安全检查。[Apple 关于打开下载 App 的说明](https://support.apple.com/102445)
 
 如需使用自己的模型，打开「设置 → 模型 → 添加模型提供商」，选择第三方服务或填写自定义 OpenAI 兼容端点，并配置相应凭证。[模型配置指南](docs/user/guide/providers.zh.md)
 
