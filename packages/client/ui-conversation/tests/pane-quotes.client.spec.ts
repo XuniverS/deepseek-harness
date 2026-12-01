@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
 import { captureQuote, findProjectQuotes, findQuote, revealQuote } from '../src/client/panes/quote-dom.ts'
-import { decodeQuoteLink, readQuoteLinks, saveQuoteLink } from '../src/client/panes/quote-links.ts'
+import { decodeQuoteLink, readQuoteRecords, saveQuoteRecord } from '../src/client/panes/quote-links.ts'
 
 function fixture(): HTMLElement {
   const pane = document.createElement('section')
@@ -32,9 +32,9 @@ describe('side-chat excerpts', () => {
     const { anchor } = captureQuote(pane, selection)!
     expect(anchor).toMatchObject({ seq: 42, turn: 4, start: 5, end: 9, text: 'same' })
     const parent = SessionId('main')
-    saveQuoteLink(localStorage, { ...anchor, parent, child: SessionId('first') })
-    saveQuoteLink(localStorage, { ...anchor, parent, child: SessionId('second') })
-    const links = readQuoteLinks(localStorage)
+    saveQuoteRecord(localStorage, { state: 'confirmed', link: { ...anchor, parent, child: SessionId('first') } })
+    saveQuoteRecord(localStorage, { state: 'confirmed', link: { ...anchor, parent, child: SessionId('second') } })
+    const links = [...readQuoteRecords(localStorage).values()].flatMap(record => record.state === 'confirmed' ? [record.link] : [])
     expect(links.map(link => link.child)).toEqual(['first', 'second'])
     const reopened = fixture()
     const range = findQuote(reopened, links[0]!)!

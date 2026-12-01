@@ -22,6 +22,12 @@ export interface QuoteLink extends QuoteAnchor {
 
 const PREFIX = 'dsh.side-chat.quotes.v1.'
 
+/** Old records need proof of a child prompt because earlier builds saved links on selection. */
+export type QuoteRecord =
+  | { readonly state: 'legacy' | 'legacy-draft' | 'confirmed'; readonly link: QuoteLink }
+  | { readonly state: 'pending'; readonly link: QuoteLink; readonly requestIds?: readonly string[]; readonly inline?: true }
+  | { readonly state: 'dismissed'; readonly child: SessionId }
+
 /**
  * Decode a local edge record without allowing corrupted offsets to mark other text.
  * @param value - untrusted stored record.
@@ -45,29 +51,47 @@ export function decodeQuoteLink(value: unknown): QuoteLink | undefined {
 }
 
 /**
- * Read side-chat edges saved by this client, ignoring unrelated storage and invalid records.
- * @param storage - profile's browser storage.
- * @returns valid links; each child has at most one link.
+ * Load links and draft provenance from the same per-child key so promotion is atomic.
+ * @param storage - profile storage.
+ * @returns valid, uniquely addressed records.
  */
-export function readQuoteLinks(storage: Storage): readonly QuoteLink[] {
-  const links: QuoteLink[] = []
+export function readQuoteRecords(storage: Storage): Map<SessionId, QuoteRecord> {
+  const records = new Map<SessionId, QuoteRecord>()
   for (let index = 0; index < storage.length; index++) {
     const key = storage.key(index)
     if (key === null || !key.startsWith(PREFIX)) continue
     let value: unknown
     try { value = JSON.parse(storage.getItem(key) ?? 'null') }
     catch { continue }
+    if (typeof value !== 'object' || value === null) continue
+    const state = 'state' in value ? value.state : 'legacy'
+    if (state === 'dismissed') {
+      if ('child' in value && typeof value.child === 'string' && value.child.trim() !== '' && key === PREFIX + value.child) {
+        const child = SessionId(value.child)
+        records.set(child, { state, child })
+      }
+      continue
+    }
     const link = decodeQuoteLink(value)
-    if (link !== undefined && key === PREFIX + link.child) links.push(link)
+    if (link === undefined || key !== PREFIX + link.child) continue
+    if (state === 'confirmed' || state === 'legacy' || state === 'legacy-draft') records.set(link.child, { state, link })
+    if (state === 'pending') {
+      const ids = 'requestIds' in value && Array.isArray(value.requestIds)
+        ? value.requestIds.filter((id): id is string => typeof id === 'string' && id.length > 0) : []
+      records.set(link.child, { state, link, ...(ids.length > 0 ? { requestIds: ids } : {}),
+        ...('inline' in value && value.inline === true ? { inline: true } : {}) })
+    }
   }
-  return links
+  return records
 }
 
 /**
- * Save the source excerpt for one derived conversation.
+ * Replace one child record without rewriting other conversations.
  * @param storage - profile storage.
- * @param link - edge from source to child.
+ * @param record - pending selection, accepted excerpt or discarded draft marker.
  */
-export function saveQuoteLink(storage: Storage, link: QuoteLink): void {
-  storage.setItem(PREFIX + link.child, JSON.stringify(link))
+export function saveQuoteRecord(storage: Storage, record: QuoteRecord): void {
+  const value = record.state === 'dismissed' ? record : { ...record.link, state: record.state,
+    ...(record.state === 'pending' ? { requestIds: record.requestIds, inline: record.inline } : {}) }
+  storage.setItem(PREFIX + value.child, JSON.stringify(value))
 }

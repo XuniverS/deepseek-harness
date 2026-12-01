@@ -307,14 +307,14 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
     }, 'ui-conversation: fixed stop reference')
   })
 
-  const inputHub = new InputHub(ctx, t)
   const paneDeck = new PaneDeck(sessions, (sessionId) => { workspaceNavigation.openSession(sessionId) },
-    (sessionId, text) => {
-      const shell = inputHub.shell(sessionId)
-      const inserted = shell.insertQuote(text)
-      if (inserted) shell.actions.persistDraft()
-      return inserted
-    }, () => localStorage, kind => ctx.locale.bind(PANES_NS)(`quote.error.${kind}`))
+    () => localStorage, kind => ctx.locale.bind(PANES_NS)(`quote.error.${kind}`), async (sessionId, beforeSeq, signal) => {
+      const result = await ctx.remote.session.events({ address: { kind: 'session', sessionId }, maxMessages: 32,
+        ...(beforeSeq === undefined ? {} : { beforeSeq }) }, signal)
+      if (!result.ok) throw new Error(result.error.message)
+      return result.value
+    })
+  const inputHub = new InputHub(ctx, t, (sessionId, text) => paneDeck.prepareQuote(sessionId, text))
   ctx.effect(() => () => { paneDeck.dispose() }, 'ui-conversation: pane deck')
   const composerBlocks = new ComposerBlockRegistry()
 

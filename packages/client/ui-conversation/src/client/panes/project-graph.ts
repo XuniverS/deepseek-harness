@@ -60,10 +60,13 @@ export interface ProjectRelations {
  * @param list - Session catalog with live titles.
  * @param cwd - active project directory.
  * @param quotes - locally recorded excerpt links.
+ * @param unlinkedChildren - excerpt forks whose selection has not been used in a question.
  * @returns the project in breadth-first order, with matching forward and backward edges.
  */
-export function buildProjectGraph(list: SessionListState, cwd: string | undefined, quotes: readonly QuoteLink[] = []): ProjectGraph {
+export function buildProjectGraph(list: SessionListState, cwd: string | undefined, quotes: readonly QuoteLink[] = [],
+  unlinkedChildren: readonly SessionId[] = []): ProjectGraph {
   if (!cwd) return { nodes: [], edges: [] }
+  const unlinked = new Set(unlinkedChildren)
   const links = new Map(quotes.map(link => [link.child, link]))
   const rows = list.ids.flatMap((id) => {
     const row = list.byId[id]
@@ -72,6 +75,7 @@ export function buildProjectGraph(list: SessionListState, cwd: string | undefine
   const byId = new Map(rows.map(row => [row.id, row]))
   const parents = new Map<SessionId, SessionId>()
   for (const row of rows) {
+    if (unlinked.has(row.id)) continue
     const quoted = links.get(row.id)?.parent
     const parent = quoted !== undefined && byId.has(quoted) ? quoted : row.parentId
     if (parent !== undefined && parent !== row.id && byId.has(parent)) parents.set(row.id, parent)
