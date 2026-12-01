@@ -14,6 +14,7 @@ import {
   RemoteError, SlotTestRuntime, usePinnedBrowserLanguages, stubConfigForm,
 } from '@deepseek-ai/dsh-client-test-runtime'
 import { InputHub } from '../src/client/input/hub.ts'
+import { saveQuoteRecord } from '../src/client/panes/quote-links.ts'
 import { apply, inject, type EmptyWorkspaceOwnerProps } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
@@ -204,6 +205,24 @@ describe('resident composer', () => {
 })
 
 describe('nested conversation columns', () => {
+  it('keeps a draft child’s title path while its quote has no confirmed graph edge', async () => {
+    const child = 'child' as SessionId
+    saveQuoteRecord(localStorage, { state: 'pending', link: {
+      parent: SID, child, seq: 1, source: 0, turn: 1, start: 0, end: 4, text: 'etcd', raw: 'etcd',
+    } })
+    const runtime = await bench()
+    await runtime.sessions.add({ id: child, summary: { displayTitle: 'etcd', cwd: '/proj', parentId: SID, origin: 'side' } })
+    const view = runtime.renderRoot()
+    act(() => { runtime.ctx.uiWorkspace.openSession(child) })
+    await waitFor(() => { expect(view.container.querySelector('[data-pane-path]')?.textContent).toBe('/S/etcd') })
+    fireEvent.click(view.getByRole('button', { name: '项目图谱' }))
+    const graph = view.getByRole('dialog')
+    expect(within(graph).getByText('S')).toBeTruthy()
+    expect(within(graph).getAllByText('etcd').length).toBeGreaterThan(0)
+    expect(graph.querySelector('path[marker-end]')).toBeNull()
+    await runtime.dispose()
+  })
+
   it('promotes the same mounted editor and scrollport with the unsent draft intact', async () => {
     const runtime = await bench()
     const first = await runtime.sessions.add({ id: 'first-side', summary: { cwd: '/proj', parentId: SID, origin: 'side' } })

@@ -11,9 +11,15 @@ import { newEnglishPage } from './support.ts'
 const fixture = fileURLToPath(new URL('../../../snapshots/web/seeded-history/session.jsonl', import.meta.url))
 const rootTitle = 'Kubernetes introduction'
 const terms = ['etcd', 'quorum', 'Raft', 'leader', 'snapshot']
+const replyText = 'Side reply covering ' + terms.join(' ') + '.'
+
+function highlights(pane: Locator): Promise<string[]> {
+  return pane.evaluate(element => Array.from(CSS.highlights.values()).flatMap(highlight =>
+    Array.from(highlight).filter(range => element.contains(range.startContainer)).map(range => range.toString())))
+}
 
 async function askInSide(page: Page, pane: Locator, term: string): Promise<void> {
-  const source = pane.locator('[data-side-quote-seq] [data-text-interaction-source]').filter({ hasText: terms.join(' ') }).first()
+  const source = pane.locator('[data-side-quote-seq] [data-text-interaction-source]').filter({ hasText: terms.join(' ') }).last()
   await source.scrollIntoViewIfNeeded()
   const pointer = { pointerId: 1, pointerType: 'mouse', button: 0 }
   await source.dispatchEvent('pointerdown', { ...pointer, buttons: 1 })
@@ -45,15 +51,26 @@ describe('nested side chat references', () => {
 
   beforeAll(async () => {
     replayDir = await mkdtemp(join(tmpdir(), 'dsh-side-reference-replay-'))
-    const replayOverride = join(replayDir, 'reply.json')
-    const reply = { type: 'text', text: 'Quorum confirmed.' }
-    await writeFile(replayOverride, JSON.stringify([{ kind: 'chunks', chunks: [
+    const oneTurn = fileURLToPath(new URL('../../../snapshots/web/message-feedback-protocol/session.jsonl', import.meta.url))
+    const template = await readFile(await selectedSessionFixture(oneTurn), 'utf8')
+    const reply = { type: 'text', text: replyText }
+    const stream = [
       { type: 'block-start', index: 0, blockType: 'text' },
-      { type: 'text-delta', index: 0, text: reply.text },
+      { type: 'text-delta', index: 0, text: replyText },
       { type: 'block-end', index: 0, block: reply },
       { type: 'finish', reason: { kind: 'stop' } },
-    ] }]))
-    scaffold = await launchWebScaffold({ replayFixture: join(replayDir, 'override-only.jsonl'), replayOverride })
+    ].map(chunk => ({ type: 'chunk', time: 0, chunk }))
+    const replayFixture = join(replayDir, 'one-side-question.jsonl')
+    const rows = template.trim().split('\n').map((line) => {
+      const row = JSON.parse(line)
+      if (row.type === 'assistant/message') {
+        row.data.message.content = [reply]
+        row.data.stream = stream
+      }
+      return JSON.stringify(row)
+    })
+    await writeFile(replayFixture, rows.join('\n') + '\n')
+    scaffold = await launchWebScaffold({ replayFixture, replayChildFixtures: terms.slice(1).map(() => replayFixture) })
     const raw = (await readFile(await selectedSessionFixture(fixture), 'utf8'))
       .replace('Use the read tool twice in one assistant message: read a.txt and b.txt. Then reply with the single word DONE and stop.', terms.join(' '))
     const root = await seedSession(scaffold, raw, 'side-reference-root')
@@ -80,20 +97,42 @@ describe('nested side chat references', () => {
     const sides = page.locator('[data-pane-side]')
     const columns = page.getByRole('combobox', { name: 'Conversation columns' })
     expect(await columns.inputValue()).toBe('2')
+    await askInSide(page, primary, terms[0]!)
+    const draft = sides.last().locator('[data-composer-card]')
+    await page.getByRole('button', { name: 'Project graph', exact: true }).click()
+    const draftGraph = page.locator('[data-project-graph]')
+    await draftGraph.waitFor()
+    expect(await draftGraph.locator('path[role="button"]').count()).toBe(0)
+    await draftGraph.getByRole('button', { name: 'Close graph' }).click()
+    await draft.getByRole('button', { name: '1 selected text excerpt' }).click()
+    await draft.getByRole('button', { name: 'Remove excerpt' }).click()
+    expect(await draft.getByRole('button', { name: '1 selected text excerpt' }).count()).toBe(0)
+    expect(await highlights(primary)).not.toContain(terms[0])
+    await page.getByRole('button', { name: 'Close side', exact: true }).click()
     for (const [index, term] of terms.entries()) {
       if (index === 2) await columns.selectOption('3')
       if (index === 3) await columns.selectOption('4')
       await askInSide(page, index === 0 ? primary : sides.last(), term)
       await expect.poll(() => page.locator('[data-pane-path]').textContent()).toBe('/' + [rootTitle, ...terms.slice(0, index + 1)].join('/'))
       await expect.poll(() => sides.count()).toBe([1, 1, 2, 3, 3][index])
-      await expect.poll(() => sides.last().locator('[data-composer-quote]').textContent()).toContain(term)
+      const child = sides.last()
+      const card = child.locator('[data-composer-card]')
+      const chip = card.getByRole('button', { name: '1 selected text excerpt' })
+      await chip.click()
+      await card.getByText(term, { exact: true }).waitFor()
+      await chip.press('Escape')
+      expect(await chip.getAttribute('aria-expanded')).toBe('false')
+      expect(await child.locator('[data-side-quote-seq]').count()).toBe(0)
+      const parentPane = index < 2 ? primary : sides.nth(await sides.count() - 2)
+      expect(await highlights(parentPane)).not.toContain(term)
+      const input = card.locator('[data-composer-input]')
+      await input.fill('Explain ' + term + '.')
+      await card.getByRole('button', { name: 'Send message' }).click()
+      await child.getByText(replyText, { exact: true }).waitFor({ timeout: 25_000 })
+      await card.getByRole('button', { name: 'Source excerpt' }).waitFor()
+      await expect.poll(() => highlights(parentPane)).toContain(term)
+      expect(await child.getByText('Explain ' + term + '.', { exact: true }).count()).toBe(1)
     }
-    const last = sides.last()
-    const input = last.locator('[data-composer-input]')
-    await input.press('End')
-    await input.pressSequentially('Explain this term.')
-    await last.getByRole('button', { name: 'Send message' }).click()
-    await last.getByText('Quorum confirmed.', { exact: true }).waitFor({ timeout: 20_000 })
     await page.getByRole('button', { name: 'Project graph', exact: true }).click()
     const graph = page.locator('[data-project-graph]')
     await expect.poll(() => graph.locator('svg g').filter({ hasText: 'snapshot' }).count()).toBeGreaterThan(0)
@@ -107,8 +146,6 @@ describe('nested side chat references', () => {
     const group = page.getByRole('treeitem', { name: /Ungrouped/ })
     if (await group.getAttribute('aria-expanded') !== 'true') await group.click()
     await peer.click()
-    const highlighted = () => primary.evaluate(element => Array.from(CSS.highlights.values()).flatMap(highlight =>
-      Array.from(highlight).filter(range => element.contains(range.startContainer)).map(range => range.toString())))
-    await expect.poll(highlighted).toEqual(expect.arrayContaining(terms))
+    await expect.poll(() => highlights(primary)).toEqual(expect.arrayContaining(terms))
   })
 })

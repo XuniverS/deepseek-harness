@@ -32,7 +32,7 @@ const UPLOAD_IMAGES = true
 /** `createDrafts` mode of a draft whose images travel inline, as a subagent continuation's do. */
 const INLINE_IMAGES = false
 
-async function bench(maxConcurrentFileUploads: number | 'absent' = 2) {
+async function bench(maxConcurrentFileUploads: number | 'absent' = 2, prepareQuote?: ConstructorParameters<typeof InputHub>[2]) {
   const runtime = await SlotTestRuntime.create()
   runtime.fileUpload.upload = (sessionId: SessionId, ...args: unknown[]) => {
     const session = runtime.sessions.behavior(sessionId) as {
@@ -62,7 +62,7 @@ async function bench(maxConcurrentFileUploads: number | 'absent' = 2) {
   await reference.ready
   // config.input is required (the apply shares its hub with the inject
   // factories); the bench passes its own instance explicitly.
-  const hub = new InputHub(runtime.ctx, makeTranslate(zh, {}))
+  const hub = new InputHub(runtime.ctx, makeTranslate(zh, {}), prepareQuote)
   const uploadLimit = createSnapshotStore<number | undefined>(maxConcurrentFileUploads === 'absent' ? undefined : maxConcurrentFileUploads)
   const fiber = runtime.ctx.plugin(ConversationController, {
     input: hub,
@@ -77,6 +77,31 @@ async function bench(maxConcurrentFileUploads: number | 'absent' = 2) {
 }
 
 describe('ConversationController', () => {
+  it('attaches a pending excerpt only to an actual question and confirms it on Host acceptance after a refused attempt', async () => {
+    const accepted = vi.fn(), failed = vi.fn(), started = vi.fn()
+    const prepare = vi.fn((_id: SessionId, text: string) => ({ text: '> etcd\n\n' + text, accepted, failed, started }))
+    const b = await bench(2, prepare)
+    try {
+      b.shell.insertQuote('native quote')
+      b.shell.submit()
+      await vi.waitFor(() => { expect(b.shell.snapshot.draft).toBe('') })
+      expect(prepare).not.toHaveBeenCalled()
+      b.shell.submit('queue', 'click', true)
+      await vi.waitFor(() => { expect(b.shell.snapshot.phase).toBe('plain') })
+      expect(prepare).not.toHaveBeenCalled()
+      b.prompt.mockResolvedValueOnce({ ok: false, error: new RemoteError('gateway/internal', 'offline', {}) } as never)
+      b.shell.setDraft('Why?')
+      b.shell.submit()
+      await vi.waitFor(() => { expect(failed).toHaveBeenCalledOnce() })
+      expect(b.shell.snapshot.draft).toBe('Why?')
+      expect(accepted).not.toHaveBeenCalled()
+      b.shell.submit('steer', 'click')
+      await vi.waitFor(() => { expect(accepted).toHaveBeenCalledOnce() })
+      expect(started).toHaveBeenCalledTimes(2)
+      expect(b.prompt).toHaveBeenLastCalledWith([{ type: 'text', text: '> etcd\n\nWhy?' }], 'steer', expect.any(AbortSignal), started.mock.lastCall?.[0])
+    } finally { await b.runtime.dispose() }
+  })
+
   it('does not revive a withdrawn generation when an old input submits before scoped cleanup', async () => {
     const b = await bench()
     try {

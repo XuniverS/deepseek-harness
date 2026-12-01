@@ -8,7 +8,8 @@ import { createSnapshotStore, type ObservableSnapshot, type SnapshotStore } from
 import type { ISessions, SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
 import { SessionSeq, type SessionId } from '@deepseek-ai/dsh-session/types'
 import { shortenTitle } from './project-graph.ts'
-import { readQuoteLinks, saveQuoteLink, type QuoteAnchor, type QuoteLink } from './quote-links.ts'
+import type { QuoteAnchor, QuoteLink } from './quote-links.ts'
+import { SideQuotes, type QuoteState, type QuotedSubmission, type QuoteHistory } from './quote-lifecycle.ts'
 
 declare module '@deepseek-ai/dsh-api-session-controller/client' {
   interface SessionReferenceSourceMap {
@@ -29,14 +30,13 @@ export interface SidePaneState {
 export type PaneColumns = 2 | 3 | 4
 
 /** Observable deck state. */
-export interface PaneDeckState {
+export interface PaneDeckState extends QuoteState {
   columns: PaneColumns
   panes: readonly SidePaneState[]
   /** Number of side conversations still being prepared. */
   opening: number
   /** Last creation failure, cleared by the next gesture. */
   error: string | undefined
-  quotes: readonly QuoteLink[]
   jump: { readonly link: QuoteLink; readonly serial: number } | undefined
 }
 
@@ -46,6 +46,8 @@ export interface PaneDeckFace {
   readonly state: ObservableSnapshot<PaneDeckState>
   /** Fork a new side conversation from this conversation and insert it to its right. */
   openSide(sessionId: SessionId, anchor?: QuoteAnchor): void
+  /** Remove an unsent side-chat excerpt from the composer. */
+  clearPending(sessionId: SessionId): void
   /** Open the original conversation and load the selected passage. */
   openSource(link: QuoteLink): void
   /** Show an already existing conversation as a side pane at the far right. */
@@ -68,7 +70,9 @@ export interface PaneDeckFace {
   dismissError(): void
 }
 
-const EMPTY: PaneDeckState = { columns: 2, panes: [], opening: 0, error: undefined, quotes: [], jump: undefined }
+const EMPTY: PaneDeckState = {
+  columns: 2, panes: [], opening: 0, error: undefined, quotes: [], pendingQuotes: [], unlinkedChildren: [], jump: undefined,
+}
 
 /**
  * Own the deck's side panes and their retained Session references.
@@ -78,9 +82,11 @@ const EMPTY: PaneDeckState = { columns: 2, panes: [], opening: 0, error: undefin
 export class PaneDeck {
   /** Current columns, retained panes, excerpt edges and pending navigation. */
   readonly store: SnapshotStore<PaneDeckState>
+  private readonly sideQuotes: SideQuotes
   private readonly references = new Map<string, SessionReference>()
   private readonly face: PaneDeckFace
   private sequence = 0
+  private navigation = 0
   private disposed = false
   private isDisposed(): boolean { return this.disposed }
   private main: SessionId | undefined
@@ -92,14 +98,16 @@ export class PaneDeck {
   constructor(
     private readonly sessions: Pick<ISessions, 'list' | 'binding' | 'fork' | 'retain'>,
     private readonly promote: (sessionId: SessionId) => void = () => {},
-    private readonly seedQuote?: (sessionId: SessionId, text: string) => boolean,
-    private readonly getStorage: () => Storage = () => localStorage,
+    getStorage: () => Storage = () => localStorage,
     private readonly quoteError: (kind: 'storage' | 'draft' | 'source' | 'title') => string = kind => kind,
   ) {
-    this.store = createSnapshotStore<PaneDeckState>({ ...EMPTY, quotes: this.readQuotes() })
+    this.store = createSnapshotStore<PaneDeckState>(EMPTY)
+    this.sideQuotes = new SideQuotes(sessions, getStorage, (state) => { this.patch(state) },
+      () => { this.patch({ error: this.quoteError('storage') }) })
     this.face = {
       state: this.store,
       openSide: (sessionId, anchor) => { void this.openSide(sessionId, anchor) },
+      clearPending: (sessionId) =>{  this.sideQuotes.clear(sessionId) },
       openSource: (link) => { void this.openSource(link) },
       openSession: (sessionId, fromId) => { this.openSession(sessionId, fromId) },
       setColumns: (columns) => { this.setColumns(columns) },
@@ -143,21 +151,13 @@ export class PaneDeck {
       })
       if (this.isDisposed()) return
       const visible = this.main === startedMain && (parentSessionId === this.main || this.isSide(parentSessionId))
+      if (anchor !== undefined) this.sideQuotes.stage({ ...anchor, parent: parentSessionId, child: childId })
       if (visible) this.adopt(childId, parentSessionId, parentSessionId)
       if (anchor === undefined) return
-      // The pending draft and title outlive closing the pane or opening a different project.
       const reference = this.sessions.retain(childId, { source: 'sidePane', facets: { conversation: true } })
       try {
-        const link: QuoteLink = { ...anchor, parent: parentSessionId, child: childId }
-        try { saveQuoteLink(this.getStorage(), link) }
-        catch (error) {
-          console.error('Could not save side-chat quote link', error)
-          this.patch({ error: this.quoteError('storage') })
-        }
-        this.patch({ quotes: [...this.store.getSnapshot().quotes, link] })
         await reference.ready
         if (this.isDisposed()) return
-        if (!this.seedQuote?.(childId, anchor.text)) this.patch({ error: this.quoteError('draft') })
         const title = shortenTitle(anchor.text.trim().replace(/\s+/gu, ' '), 64)
         const renamed = await reference.binding.session.rename(title)
         if (!this.isDisposed() && !renamed.ok) this.patch({ error: this.quoteError('title') })
@@ -171,33 +171,57 @@ export class PaneDeck {
     }
   }
 
-  private readQuotes(): readonly QuoteLink[] {
-    try { return readQuoteLinks(this.getStorage()) }
-    catch (error) {
-      console.error('Could not load side-chat quote links', error)
-      return []
-    }
+  /**
+   * Bind the passive history reader while the session RPC service is available.
+   * @param history - current reader, or undefined when its provider unloads.
+   */
+  setQuoteHistory(history: QuoteHistory | undefined): void { this.sideQuotes.setHistory(history) }
+
+  /**
+   * Resolve one composer prompt against its unsent excerpt at dispatch time.
+   * @param sessionId - receiving conversation.
+   * @param text - serialized question after ordinary input arbitration.
+   * @returns the quoted prompt with acceptance and failure callbacks, when applicable.
+   */
+  prepareQuote(sessionId: SessionId, text: string): QuotedSubmission | undefined {
+    return this.sideQuotes.prepare(sessionId, text)
   }
 
   private async openSource(link: QuoteLink): Promise<void> {
     if (this.isDisposed()) return
+    const navigation = ++this.navigation
     this.patch({ error: undefined })
     try {
-      const row = this.sessions.list.getSnapshot().byId[link.parent]
+      const parent = await this.visibleSource(link)
+      if (this.isDisposed() || navigation !== this.navigation) return
+      const row = this.sessions.list.getSnapshot().byId[parent]
       if (row === undefined) throw new Error(this.quoteError('source'))
-      if ((row.retainedBy.mainView ?? 0) === 0 && !this.isSide(link.parent)) {
-        this.promote(link.parent)
-        this.main = link.parent
-        this.adopt(link.child, link.parent, link.parent)
+      if ((row.retainedBy.mainView ?? 0) === 0 && !this.isSide(parent)) {
+        this.promote(parent)
+        this.main = parent
+        this.adopt(link.child, parent, parent)
       }
-      const jump = { link, serial: ++this.sequence }
-      this.patch({ jump })
-      const pane = this.store.getSnapshot().panes.find(candidate => candidate.sessionId === link.parent)
+      this.patch({ jump: { link: { ...link, parent }, serial: ++this.sequence } })
+      const pane = this.store.getSnapshot().panes.find(candidate => candidate.sessionId === parent)
       if (pane !== undefined) await this.references.get(pane.id)?.ready
-      await this.sessions.binding(link.parent)?.session.loadThrough(SessionSeq(link.seq))
+      await this.sessions.binding(parent)?.session.loadThrough(SessionSeq(link.seq))
     } catch (error) {
-      if (!this.isDisposed()) this.patch({ error: errorText(error) })
+      if (!this.isDisposed() && navigation === this.navigation) this.patch({ error: errorText(error) })
     }
+  }
+
+  /** Older side chats exposed their inherited text. Find the ancestor that now renders the selection. */
+  private async visibleSource(link: QuoteLink): Promise<SessionId> {
+    let source = link.parent
+    const visited = new Set<SessionId>()
+    while (!this.isDisposed() && !visited.has(source)) {
+      visited.add(source)
+      const row = this.sessions.list.getSnapshot().byId[source]
+      if (row?.origin !== 'side' || !row.parentId) break
+      if (!await this.sideQuotes.inherited(source, link.seq)) break
+      source = row.parentId
+    }
+    return source
   }
 
   /**
@@ -222,6 +246,7 @@ export class PaneDeck {
   close(paneId: string): void {
     const pane = this.store.getSnapshot().panes.find(candidate => candidate.id === paneId)
     if (pane === undefined) return
+    this.sideQuotes.clear(pane.sessionId)
     this.replacePanes(this.store.getSnapshot().panes.filter(candidate => candidate.id !== paneId))
   }
 
@@ -236,6 +261,7 @@ export class PaneDeck {
 
   /** Close every side pane. */
   closeAll(): void {
+    for (const pane of this.store.getSnapshot().panes) this.sideQuotes.clear(pane.sessionId)
     this.replacePanes([])
   }
 
@@ -273,6 +299,7 @@ export class PaneDeck {
   /** Release every retained reference. */
   dispose(): void {
     this.disposed = true
+    this.sideQuotes.dispose()
     for (const reference of this.references.values()) reference.release()
     this.references.clear()
     this.store.set(EMPTY)
@@ -326,6 +353,8 @@ export class PaneDeck {
       if (next.opening !== undefined) draft.opening = next.opening
       if ('error' in next) draft.error = next.error
       if (next.quotes !== undefined) draft.quotes = [...next.quotes]
+      if (next.pendingQuotes !== undefined) draft.pendingQuotes = [...next.pendingQuotes]
+      if (next.unlinkedChildren !== undefined) draft.unlinkedChildren = [...next.unlinkedChildren]
       if ('jump' in next) draft.jump = next.jump
     })
   }

@@ -307,14 +307,18 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
     }, 'ui-conversation: fixed stop reference')
   })
 
-  const inputHub = new InputHub(ctx, t)
   const paneDeck = new PaneDeck(sessions, (sessionId) => { workspaceNavigation.openSession(sessionId) },
-    (sessionId, text) => {
-      const shell = inputHub.shell(sessionId)
-      const inserted = shell.insertQuote(text)
-      if (inserted) shell.actions.persistDraft()
-      return inserted
-    }, () => localStorage, kind => ctx.locale.bind(PANES_NS)(`quote.error.${kind}`))
+    () => localStorage, kind => ctx.locale.bind(PANES_NS)(`quote.error.${kind}`))
+  ctx.inject(['remote', 'remote.session'], (scope) => {
+    paneDeck.setQuoteHistory(async (sessionId, beforeSeq, signal) => {
+      const result = await scope.remote.session.events({ address: { kind: 'session', sessionId }, maxMessages: 32,
+        ...(beforeSeq === undefined ? {} : { beforeSeq }) }, signal)
+      if (!result.ok) throw new Error(result.error.message)
+      return result.value
+    })
+    return () => { paneDeck.setQuoteHistory(undefined) }
+  })
+  const inputHub = new InputHub(ctx, t, (sessionId, text) => paneDeck.prepareQuote(sessionId, text))
   ctx.effect(() => () => { paneDeck.dispose() }, 'ui-conversation: pane deck')
   const composerBlocks = new ComposerBlockRegistry()
 
@@ -665,8 +669,8 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
     }, SideQuoteSelection)
   }), 'ui-conversation: side quote surface')
 
-  ctx.effect(() => slots.inject('conversation.input.dock', () => slots.register({
-    name: 'conversation.input.dock', id: 'side-quote-source', locale: PANES_NS,
+  ctx.effect(() => slots.inject('conversation.input.context', () => slots.register({
+    name: 'conversation.input.context', id: 'side-quote-source', locale: PANES_NS,
     inject: () => ({ panes: paneDeck.faceOf(), hooks: { paneDeck: paneDeck.store } }),
   }, SideQuoteCard)), 'ui-conversation: side quote source')
 

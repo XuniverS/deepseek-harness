@@ -28,6 +28,7 @@ import type {
 import type { InputSubmitMode, MessageSubmission, MessageSubmissionState } from '../contract/composer-submission.ts'
 import type { ComposerBlock } from '../contract/composer-blocks.ts'
 import { serializeDraftPrompt } from './prompt.ts'
+import type { QuotedSubmission } from '../panes/quote-lifecycle.ts'
 import { SubmitMachine } from './machine.ts'
 import { resolveDraftInput, snapshotDraft } from '../draft.ts'
 import { DraftEditorRuntime } from './editor/runtime.ts'
@@ -75,7 +76,10 @@ export interface SessionInputDeps {
     mode: InputSubmitMode,
     signal: AbortSignal,
     accept: () => void,
+    started?: (requestId: string) => void,
   ): Promise<SubmitOutcome>
+  /** Resolve a pending side-chat excerpt only for an ordinary, non-empty question. */
+  prepareQuote?: (text: string) => QuotedSubmission | undefined
   /** Read the Session facts whose removal and subagent mode gate quote and reference insertion; absent permits both. */
   session?: (() => Pick<SessionSnapshot, 'removed' | 'subagent'>) | undefined
   /** Read the Session's current composer block; absent means never blocked. */
@@ -125,6 +129,16 @@ function projectionContentChanged(prev: EditorProjection, next: EditorProjection
     const old = prev.occurrences[i]
     return old === undefined || old.occurrenceId !== occ.occurrenceId || old.invalid !== occ.invalid
   })
+}
+
+/** An ordinary question has some submitted content outside native quote chips. */
+function hasQuestion(draft: string, quotes: SubmitAttempt['quotes']): boolean {
+  let end = 0
+  for (const quote of quotes) {
+    if (draft.slice(end, quote.offset).trim() !== '') return true
+    end = quote.offset + quote.length
+  }
+  return draft.slice(end).trim() !== ''
 }
 
 /** Message of a failure surfaced as a composer notice. */
@@ -839,7 +853,19 @@ export class SessionInputShell implements SessionInput {
         this.settleSink(attempt, Promise.resolve({ kind: 'success' }))
         return
       }
-      this.settleSink(attempt, this.deps.defaultSink(text, attachmentIds, mode, attempt.signal, () => { this.acceptSink(attempt) }))
+      const accept = (): void => { this.acceptSink(attempt) }
+      const quote = this.deps.prepareQuote && hasQuestion(draft, quotes) ? this.deps.prepareQuote(text) : undefined
+      if (!quote) {
+        this.settleSink(attempt, this.deps.defaultSink(text, attachmentIds, mode, attempt.signal, accept))
+        return
+      }
+      const pending = this.deps.defaultSink(quote.text, attachmentIds, mode, attempt.signal,
+        () => { quote.accepted(); accept() }, quote.started)
+      this.settleSink(attempt, pending.then((outcome) => {
+        if (outcome.kind === 'success') quote.accepted()
+        else quote.failed()
+        return outcome
+      }, (error: unknown) => { quote.failed(); throw error }))
     }
     if (!(prompt instanceof Promise)) { send(prompt); return }
     void prompt.then(send, (error: unknown) => { this.failSink(attempt, error) })

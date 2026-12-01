@@ -338,7 +338,7 @@ export const InputBar = memo(function InputBar({
     const target = e.target as Element
     if (!e.currentTarget.contains(target)) return
     // Only an element outside the composer overlays moves the caret; a text target has no `closest` and keeps the browser default.
-    if ((target as Partial<Element>).closest?.('[data-composer-overlay]') !== null) return
+    if ((target as Partial<Element>).closest?.('[data-composer-overlay], [data-composer-context]') !== null) return
     if (scrollRef.current?.contains(target)) return
     const control = target.closest('button, a, input, select, textarea, [role="button"], [contenteditable], [tabindex]')
     if (control !== null && control !== e.currentTarget && e.currentTarget.contains(control)) return
@@ -470,6 +470,7 @@ export const InputBar = memo(function InputBar({
         {sessionId !== undefined && (
           <div className={css.overlayAnchor} data-composer-overlay>{renderSlot('conversation.input.overlay', {})}</div>
         )}
+        {sessionId !== undefined && renderSlot('conversation.input.context', {})}
         {accessory !== undefined && <div className={css.accessory}>{accessory}</div>}
         {renderSlot('conversation.input.attachments', {
           attachments,
