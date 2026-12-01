@@ -50,16 +50,16 @@ function matchesMessage(record: Exclude<QuoteRecord, { state: 'dismissed' }>, da
 /** Excerpt transactions are scoped to their child Session, independent of which panes are open. */
 export class SideQuotes {
   private readonly records = new Map<SessionId, QuoteRecord>()
-  private readonly checked = new WeakMap<QuoteRecord, number>()
+  private checked = new WeakMap<QuoteRecord, number>()
   private readonly lifetime = new AbortController()
+  private history: QuoteHistory | undefined
   private verifying = false
   private readonly unsubscribe: () => void
   private disposed = false
   private readonly inFlight = new Set<SessionId>()
 
   constructor(private readonly sessions: Pick<ISessions, 'list'>, private readonly storage: () => Storage,
-    private readonly publish: (state: QuoteState) => void, private readonly storageError: () => void,
-    private readonly history?: QuoteHistory) {
+    private readonly publish: (state: QuoteState) => void, private readonly storageError: () => void) {
     try {
       for (const [id, record] of readQuoteRecords(storage())) {
         this.records.set(id, record)
@@ -67,6 +67,15 @@ export class SideQuotes {
     } catch { storageError() }
     this.notify()
     this.unsubscribe = sessions.list.subscribe(() => { this.restore() })
+  }
+
+  /**
+   * Recheck historical links when a passive history provider becomes available.
+   * @param history - reader bound to the currently mounted session service.
+   */
+  setHistory(history: QuoteHistory | undefined): void {
+    this.history = history
+    this.checked = new WeakMap()
     this.restore()
   }
 
@@ -168,7 +177,7 @@ export class SideQuotes {
         const inserted = event.type === 'agent/inbox/spliced' ? fields(event.data)?.inserted : undefined
         return Array.isArray(inserted) && inserted.some(message => matchesMessage(record, message))
       })
-      if (this.disposed || this.records.get(id) !== record || this.inFlight.has(id)) return
+      if (this.disposed || history !== this.history || this.records.get(id) !== record || this.inFlight.has(id)) return
       if (accepted) this.records.set(id, { state: 'confirmed', link: record.link })
       else if (record.state === 'legacy') this.records.set(id, { state: 'legacy-draft', link: record.link })
       this.notify()

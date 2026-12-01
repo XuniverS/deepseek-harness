@@ -100,11 +100,10 @@ export class PaneDeck {
     private readonly promote: (sessionId: SessionId) => void = () => {},
     getStorage: () => Storage = () => localStorage,
     private readonly quoteError: (kind: 'storage' | 'draft' | 'source' | 'title') => string = kind => kind,
-    history?: QuoteHistory,
   ) {
     this.store = createSnapshotStore<PaneDeckState>(EMPTY)
-    this.sideQuotes = new SideQuotes(sessions, getStorage, (state) =>{  this.patch(state) },
-      () =>{  this.patch({ error: this.quoteError('storage') }) }, history)
+    this.sideQuotes = new SideQuotes(sessions, getStorage, (state) => { this.patch(state) },
+      () => { this.patch({ error: this.quoteError('storage') }) })
     this.face = {
       state: this.store,
       openSide: (sessionId, anchor) => { void this.openSide(sessionId, anchor) },
@@ -171,6 +170,12 @@ export class PaneDeck {
       if (!this.isDisposed()) this.patch({ opening: 0 })
     }
   }
+
+  /**
+   * Bind the passive history reader while the session RPC service is available.
+   * @param history - current reader, or undefined when its provider unloads.
+   */
+  setQuoteHistory(history: QuoteHistory | undefined): void { this.sideQuotes.setHistory(history) }
 
   /**
    * Resolve one composer prompt against its unsent excerpt at dispatch time.

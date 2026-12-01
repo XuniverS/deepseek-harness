@@ -27,7 +27,8 @@ async function fixture(events: readonly SessionEventLikeEntry[] = []) {
     session: { rename: async title => ({ ok: true, value: { title, seq: SessionSeq(6) } }), loadThrough: async () => {} } })
   vi.spyOn(sessions, 'fork').mockResolvedValue(child)
   const retain = vi.spyOn(sessions, 'retain')
-  const deck = new PaneDeck(sessions, undefined, undefined, undefined, async () => ({ records: events, hasMore: false }))
+  const deck = new PaneDeck(sessions)
+  deck.setQuoteHistory(async () => ({ records: events, hasMore: false }))
   deck.reconcileMain(parent)
   onTestFinished(async () => { deck.dispose(); await sessions.disposeScopes(); await ctx.fiber.dispose() })
   return { deck, sessions, retain }

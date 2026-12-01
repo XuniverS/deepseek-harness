@@ -308,12 +308,16 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
   })
 
   const paneDeck = new PaneDeck(sessions, (sessionId) => { workspaceNavigation.openSession(sessionId) },
-    () => localStorage, kind => ctx.locale.bind(PANES_NS)(`quote.error.${kind}`), async (sessionId, beforeSeq, signal) => {
-      const result = await ctx.remote.session.events({ address: { kind: 'session', sessionId }, maxMessages: 32,
+    () => localStorage, kind => ctx.locale.bind(PANES_NS)(`quote.error.${kind}`))
+  ctx.inject(['remote', 'remote.session'], (scope) => {
+    paneDeck.setQuoteHistory(async (sessionId, beforeSeq, signal) => {
+      const result = await scope.remote.session.events({ address: { kind: 'session', sessionId }, maxMessages: 32,
         ...(beforeSeq === undefined ? {} : { beforeSeq }) }, signal)
       if (!result.ok) throw new Error(result.error.message)
       return result.value
     })
+    return () => { paneDeck.setQuoteHistory(undefined) }
+  })
   const inputHub = new InputHub(ctx, t, (sessionId, text) => paneDeck.prepareQuote(sessionId, text))
   ctx.effect(() => () => { paneDeck.dispose() }, 'ui-conversation: pane deck')
   const composerBlocks = new ComposerBlockRegistry()
