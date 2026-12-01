@@ -1,164 +1,19 @@
-# DSH 二开仓库使用指南（给开发 Agent）
+# DSH 个人仓库维护指南
 
-本文以 `DSH_MAIN_WORKTREE`、`DSH_FEATURE_WORKTREE` 和 `DSH_BUILD_TOOLS` 表示主工作树、开发工作树和构建工具目录。请按本机布局设置这些环境变量。
+个人远端 `origin` 指向 `XuniverS/deepseek-harness`，官方远端 `upstream` 指向 `deepseek-ai/deepseek-harness`。仅向个人远端发布。
 
-本仓库是 `deepseek-ai/deepseek-harness` 的本地二开 fork，保留「两窗格 + 项目图谱」。所有开发必须遵守下面的双分支锁步模型；不要另起集成分支，不要把 `dev` 的构建直接安装。
+| 分支 | 用途 |
+| --- | --- |
+| `upstream/dsh-master` | 官方 master 的纯净快照。仅随官方快进。 |
+| `feature/conversation-references` | 个人侧聊、引用和图谱功能。开发目录为 `deepseek-harness-dev`。 |
+| `integration/...` | 从最新个人 master 建立，在此合并双方提交、处理冲突和验证。 |
+| `master` | 已验证的发布历史。主工作树 `deepseek-harness` 只快进到通过检查的集成提交。 |
 
-## 1. 分支职责
+## 同步和发布
 
-| 分支 | 角色 | 规则 |
-|---|---|---|
-| `master` | 集成分支、唯一生产线 | 包含上游 + 已验收的二开提交；只在这里合并、构建、打包、安装 |
-| `dev` | 开发分支 | 所有新开发在这里；与 `master` 保持完全一致后再开始下一轮 |
-| `origin/master` | GitHub 上游 | 只读，不推送；上游更新只允许合进 `master` |
-| `dsh-sidepane` | 历史别名 | 已冻结，不再提交，仅用于追溯 |
-
-不变式：**每轮合并验收后、没有进行中的 `dev` 开发时，`master` 与 `dev` 必须指向同一个 commit（`git rev-parse master` 与 `git rev-parse dev` 相同），工作区干净。**
-
-## 2. 工作树
-
-本机已经有两个工作树，两个 Agent 不要共用同一个目录：
-
-```bash
-# 主线，checkout master，负责集成、构建、安装
-$DSH_MAIN_WORKTREE
-
-# 开发线，checkout dev，其他 Agent 只在这里写代码
-$DSH_FEATURE_WORKTREE
-```
-
-如果是新 clone，自行创建：
-
-```bash
-cd "$DSH_MAIN_WORKTREE"
-git worktree add ../deepseek-harness-dev dev
-```
-
-## 3. 开发前：确认 dev 与 master 完全一致
-
-```bash
-cd "$DSH_FEATURE_WORKTREE"
-git fetch origin master
-git status --porcelain          # 必须为空
-git merge --ff-only master      # 落后时快进；失败说明 dev 有未合并提交，先处理
-git rev-parse master dev        # 两个 hash 必须相同
-```
-
-不一致就不要开始开发，先按第 6 节同步。
-
-## 4. 开发中
-
-- 只在 `dev` 提交；小步提交，提交信息说明改了什么。
-- 二开代码集中在 `packages/client/ui-conversation/src/client/panes/`；尽量不改上游文件。
-- 上游文件只允许在三个锚点做最小改动：
-  - `skeleton/ConversationPanel.tsx`：渲染 `<PaneDeck>`；
-  - `apply.ts`：注册 `paneDeck`、`PANES_NS`、`side-chat` / `close-pane`；
-  - `commands.ts`：`request.origin === 'side'` 时写 `{ origin: 'side', parentSession: request.sessionId }`，普通 fork 不写 `parentSession`。
-- 不格式化上游文件、不批量重排 import，避免制造无意义冲突。
-- 不修改 `productName: 'DSH'`，不启用官方 `publish` / `app-update.yml`。
-- 提交前必须通过：
-
-```bash
-export PATH="$DSH_BUILD_TOOLS/node_modules/.bin:$PATH"
-pnpm exec tsc -b packages/client/ui-conversation/tsconfig.client.json
-pnpm exec vitest run packages/client/ui-conversation
-```
-
-## 5. 提交并推送 dev
-
-```bash
-cd "$DSH_FEATURE_WORKTREE"
-git add -A
-git commit -m "feat: ..."
-git push fork dev          # 推到自己的 fork；不要 push origin（上游没有写权限）
-```
-
-没有配置 `fork` remote 时：
-
-```bash
-git remote add fork <你的私有 fork 地址>
-```
-
-## 6. 合并 dev → master（开发完成后立即做）
-
-到主线工作树操作：
-
-```bash
-cd "$DSH_MAIN_WORKTREE"
-git checkout master
-git status --porcelain          # 必须为空
-git merge --no-ff dev
-```
-
-- 如果 `master` 在这期间合入了新的上游提交，冲突会在这里立即出现。
-- **冲突只在 `master` 上解决**，不要回 `dev` 解决。
-- 解决后：
-
-```bash
-git add -A
-git commit                      # merge commit
-pnpm exec tsc -b packages/client/ui-conversation/tsconfig.client.json
-pnpm exec vitest run packages/client/ui-conversation
-```
-
-- 构建/安装只能由主线按 `dsh-daily-update` Skill 的 `build.sh` / `publish.sh` 执行；不要把 `dev` 的代码直接打包。
-
-## 7. 同步 master → dev（合并验收后立即做）
-
-```bash
-cd "$DSH_FEATURE_WORKTREE"
-git status --porcelain          # 必须为空
-git merge --ff-only master
-git rev-parse master dev        # 必须相同
-```
-
-`--ff-only` 失败说明还有 `dev` 提交没合进 `master`，回到第 6 节，不要 `reset --hard`。
-
-## 8. 上游每日更新
-
-上游只进 `master`，且是 merge，不是 force：
-
-```bash
-cd "$DSH_MAIN_WORKTREE"
-git checkout master
-git fetch origin master
-git merge --no-ff origin/master
-```
-
-- 冲突保留二开 hunk，其余接受上游；判断不了就 `git merge --abort` 并上报。
-- 禁止 `git branch -f master origin/master`、禁止 `git reset --hard origin/master`，这会丢掉二开提交。
-- 上游合并并验收后，如果 `dev` 没有独有提交且工作区干净，再同步 `dev`；`dev` 正在开发时不要动它：
-
-```bash
-git -C ../deepseek-harness-dev status --porcelain   # 必须为空
-git log master..dev --oneline                        # 必须为空
-git -C ../deepseek-harness-dev merge --ff-only master
-```
-
-不要在主工作树 `git checkout dev`：`dev` 已被 dev 工作树占用。
-
-## 9. 冲突处理
-
-只允许在 `master` 的 merge 过程中解决。必须保留：
-
-- `ConversationPanel.tsx` 对 `PaneDeck` 的渲染；
-- `apply.ts` 的 `paneDeck`、`PANES_NS`、`side-chat` / `close-pane`；
-- `panes/*` 全部文件；
-- `commands.ts` 的 side fork 血缘；
-- `electron-builder-config.mjs` 的 `productName: 'DSH'`。
-
-推荐开启一次，之后同一种冲突只解一次：
-
-```bash
-git config rerere.enabled true
-git config rerere.autoupdate true
-git config merge.conflictStyle zdiff3
-```
-
-## 10. 红线
-
-- 不读写 `~/.dsh`、`~/Library/Application Support/DSH`、用户会话、插件、skills、配置、缓存。
-- 不杀正在运行的 DSH 进程；安装只替换磁盘上的 App。
-- 不 `git push --force`、不 `git reset --hard`、不丢弃未提交改动。
-- 不把 `master` / `dev` 推到 `origin`；只用 `fork` remote。
-- 不在 `dev` 上构建发布包；不安装未合入 `master` 的构建。
+1. 核对两个工作树的状态、远端 URL 和在途集成，获取两个远端的最新引用。保留未提交开发和未发布提交。若远端个人 master 已有新的提交，将它纳入本轮集成。
+2. 用 `git merge-base --is-ancestor refs/heads/upstream/dsh-master refs/remotes/upstream/master` 核验官方历史可快进。在官方镜像分支上执行 `merge --ff-only refs/remotes/upstream/master`，或以旧 SHA 为前提原子更新本地镜像引用。
+3. 从个人主线新建本轮集成分支，合并镜像、已提交的个人功能和远端个人改动。逐项处理冲突。保留上游修复、侧聊 fork 血缘、会话标题路径、递归分栏、引用原文与派生会话之间的跳转及独立的 DSH 应用标识。
+4. 使用固定工具链运行改动范围内的单测、Web 行为测试、构建和类型检查。用隔离的测试项目验证两次连续划词、2/3/4 列、打开来源、刷新后高亮及有向无环图。
+5. 在干净的主工作树执行 `git merge --ff-only integration/<本轮名称>`。若工作期间个人远端发生变更，重新集成并验证。使用普通快进推送，尽可能一次 `git push --atomic origin master feature/conversation-references refs/heads/upstream/dsh-master:refs/heads/upstream/dsh-master`；核对远端三个 SHA。若功能分支正由其他人开发，保留对方工作，先整合已发布的功能分支提交。
+6. 只从已验证并发布的 master 打包安装，详见 [本地更新手册](DSH-SIDEPANE-MAINTENANCE.md)。一次运行中断后，分别核对官方镜像、两端 master 与已安装版本对应的提交，继续未完成的阶段。

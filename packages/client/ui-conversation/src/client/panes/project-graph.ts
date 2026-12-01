@@ -5,7 +5,25 @@
  * from the derived conversation.
  */
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { QuoteLink } from './quote-links.ts'
 import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
+
+const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+
+/**
+ * Shorten a title while preserving complete displayed characters.
+ * @param title - full conversation or quote title.
+ * @param limit - maximum graphemes including the ellipsis.
+ * @returns the title or its shortened display.
+ */
+export function shortenTitle(title: string, limit: number): string {
+  const result: string[] = []
+  for (const { segment } of segmenter.segment(title)) {
+    if (result.length === limit) return result.slice(0, -1).join('') + '…'
+    result.push(segment)
+  }
+  return title
+}
 
 /** One conversation node of a project graph. */
 export interface ProjectGraphNode {
@@ -38,48 +56,87 @@ export interface ProjectRelations {
 }
 
 /**
- * Build the graph of one project directory.
- * @param list - the sessions list snapshot.
- * @param cwd - the project working directory of the leftmost pane's session.
- * @returns nodes and lineage edges within the project, or an empty graph without a directory.
+ * Build a project forest from excerpt links and recorded Session lineage.
+ * @param list - Session catalog with live titles.
+ * @param cwd - active project directory.
+ * @param quotes - locally recorded excerpt links.
+ * @returns the project in breadth-first order, with matching forward and backward edges.
  */
-export function buildProjectGraph(list: SessionListState, cwd: string | undefined): ProjectGraph {
-  if (cwd === undefined || cwd === '') return { nodes: [], edges: [] }
-  const rows = list.ids
-    .flatMap(id => {
-      const row = list.byId[id]
-      return row === undefined ? [] : [row]
-    })
-    .filter(row => row.cwd === cwd && row.origin !== 'subagent' && !row.blank)
-  const ids = new Set(rows.map(row => row.id))
-  const edges: ProjectGraphEdge[] = []
+export function buildProjectGraph(list: SessionListState, cwd: string | undefined, quotes: readonly QuoteLink[] = []): ProjectGraph {
+  if (!cwd) return { nodes: [], edges: [] }
+  const links = new Map(quotes.map(link => [link.child, link]))
+  const rows = list.ids.flatMap((id) => {
+    const row = list.byId[id]
+    return row?.cwd === cwd && row.origin !== 'subagent' && (!row.blank || row.origin === 'side' || links.has(id)) ? [row] : []
+  })
+  const byId = new Map(rows.map(row => [row.id, row]))
+  const parents = new Map<SessionId, SessionId>()
   for (const row of rows) {
-    if (row.parentId !== undefined && ids.has(row.parentId)) edges.push({ from: row.parentId, to: row.id })
+    const quoted = links.get(row.id)?.parent
+    const parent = quoted !== undefined && byId.has(quoted) ? quoted : row.parentId
+    if (parent !== undefined && parent !== row.id && byId.has(parent)) parents.set(row.id, parent)
   }
-  const depth = new Map<SessionId, number>()
-  for (const row of rows) depth.set(row.id, 0)
-  // Longest-path relaxation bounded by the node count: lineage is a tree in
-  // practice, and the bound keeps a hand-edited cyclic log from looping.
-  for (let round = 0; round < rows.length; round++) {
-    let changed = false
-    for (const edge of edges) {
-      const candidate = (depth.get(edge.from) ?? 0) + 1
-      if (candidate > (depth.get(edge.to) ?? 0)) {
-        depth.set(edge.to, candidate)
-        changed = true
+  // Older or imported lineage can contain a cycle. Drop one deterministic edge per cycle.
+  const ids = [...byId.keys()].sort()
+  const visited = new Set<SessionId>()
+  for (const id of ids) {
+    let cursor: SessionId | undefined = id
+    const path = new Set<SessionId>()
+    while (cursor !== undefined && !visited.has(cursor)) {
+      if (path.has(cursor)) {
+        parents.delete(cursor)
+        break
       }
+      path.add(cursor)
+      cursor = parents.get(cursor)
     }
-    if (!changed) break
+    for (const member of path) visited.add(member)
   }
-  const nodes = rows.map(row => ({
-    id: row.id,
-    title: row.displayTitle,
-    parentId: row.parentId !== undefined && ids.has(row.parentId) ? row.parentId : undefined,
-    depth: depth.get(row.id) ?? 0,
-    updatedAt: row.updatedAt,
-  }))
-  nodes.sort((left, right) => left.depth - right.depth || left.updatedAt - right.updatedAt)
+
+  const children = new Map<SessionId, SessionId[]>()
+  const queue: { id: SessionId; depth: number }[] = []
+  const nodes: ProjectGraphNode[] = []
+  const edges: ProjectGraphEdge[] = []
+  ids.sort((a, b) => {
+    const left = links.get(a), right = links.get(b)
+    return (left?.seq ?? 0) - (right?.seq ?? 0) || (left?.start ?? 0) - (right?.start ?? 0) || a.localeCompare(b)
+  })
+  for (const id of ids) {
+    const parent = parents.get(id)
+    if (parent === undefined) queue.push({ id, depth: 0 })
+    else {
+      const siblings = children.get(parent) ?? []
+      siblings.push(id)
+      children.set(parent, siblings)
+    }
+  }
+  for (const { id, depth } of queue) {
+    const row = byId.get(id)
+    if (row === undefined) continue
+    nodes.push({ id, title: row.displayTitle, parentId: parents.get(id), depth, updatedAt: row.updatedAt })
+    for (const child of children.get(id) ?? []) {
+      edges.push({ from: id, to: child })
+      queue.push({ id: child, depth: depth + 1 })
+    }
+  }
   return { nodes, edges }
+}
+
+/**
+ * Resolve a breadcrumb from the same edges the graph displays.
+ * @param graph - ordered project forest.
+ * @param id - current conversation.
+ * @returns the ancestor titles followed by the conversation title.
+ */
+export function conversationPath(graph: ProjectGraph, id: SessionId): string | undefined {
+  const byId = new Map(graph.nodes.map(node => [node.id, node]))
+  const titles: string[] = []
+  let current = byId.get(id)
+  while (current !== undefined) {
+    titles.push(current.title)
+    current = current.parentId === undefined ? undefined : byId.get(current.parentId)
+  }
+  return titles.length ? `/${titles.reverse().join('/')}` : undefined
 }
 
 /**
@@ -113,11 +170,11 @@ export interface ProjectGraphNodeBox {
 }
 
 /** Fixed node box and spacing of the graph canvas. */
-export const GRAPH_NODE_WIDTH = 176
-export const GRAPH_NODE_HEIGHT = 52
-export const GRAPH_COLUMN_GAP = 96
-export const GRAPH_ROW_GAP = 22
-export const GRAPH_PADDING = 28
+const GRAPH_NODE_WIDTH = 176
+const GRAPH_NODE_HEIGHT = 52
+const GRAPH_COLUMN_GAP = 96
+const GRAPH_ROW_GAP = 22
+const GRAPH_PADDING = 28
 
 /**
  * Lay the graph out in depth columns.

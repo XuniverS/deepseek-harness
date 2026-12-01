@@ -165,6 +165,9 @@ export const ChatNodeSeat = memo(function ChatNodeSeat({
       data-chat-flow-key={flowKey}
       data-chat-paging-anchor={routedNode.kind !== 'turn-process' || undefined}
       data-chat-node-key={routedNode.key}
+      data-side-quote-seq={routedNode.kind === 'assistant-step'
+        ? routedNode.data.status === 'settled' ? routedNode.data.finalNode?.seq : undefined
+        : routedNode.kind === 'user' ? routedNode.anchorSeq : undefined}
       data-chat-group-part={groupPart}
       data-chat-flow-kind={routedNode.kind}
       data-chat-turn={turn}

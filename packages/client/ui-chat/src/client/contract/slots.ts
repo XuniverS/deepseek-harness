@@ -7,7 +7,7 @@ import type { FileAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { InboxState } from '@deepseek-ai/dsh-agent/types'
 import type {
   CommandNode, CompactionSummaryNode, ConversationLocationDataStore, ConversationTurnDataMap,
-  TextInteractionGesture, TextInteractionSurface,
+  TextInteractionGesture,
   ConversationGroupData, GroupSnapshot,
   MessageImageLoader, MessageImageSource, MessageImagesOwnerProps, RenderEntry, TurnLocation, UserTextFacts, UserTextInput,
 } from '@deepseek-ai/dsh-client-ui-conversation/client'
@@ -435,8 +435,6 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   }
 
   interface SlotMap {
-    /** Area-local text gestures and surfaces; each consumer registers its own synchronous admission. */
-    'conversation.chat.text-interaction': { kind: 'keyed'; scope: 'session'; owner: TextInteractionSurface }
     /** Language-keyed layers around one Markdown fence in the Chat flow; the content is the plain code block. */
     'conversation.chat.markdown.fence': { kind: 'hoc'; scope: 'session'; owner: MarkdownDelegateFenceInfo }
     /**

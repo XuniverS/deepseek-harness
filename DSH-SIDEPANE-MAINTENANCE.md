@@ -1,110 +1,25 @@
-> 分支模型已更新：`master` 为集成分支，`dev` 为开发分支，详见 `DSH-AGENT-GUIDE.md`。本文件中 `dsh-sidepane` 的流程仅作历史参考。
+# DSH 本地更新
 
-# DSH 二开维护手册（侧窗格 / 项目图谱）
+本文以 `DSH_MAIN_WORKTREE`、`DSH_FEATURE_WORKTREE` 和 `DSH_BUILD_TOOLS` 表示主工作树、开发工作树和构建工具目录。请按本机布局设置这些环境变量。
 
-本文以 `DSH_MAIN_WORKTREE`、`DSH_FEATURE_WORKTREE` 和 `DSH_BUILD_TOOLS` 表示主工作树、开发工作树和构建工具目录。请按本机布局设置这些环境变量。 `DSH_ARCHIVE_DIR` 指向本机的安装包归档目录。
+分支和推送步骤见 [个人仓库维护指南](DSH-AGENT-GUIDE.md)。本机主工作树位于 `$DSH_MAIN_WORKTREE`，打包目标为 macOS arm64，用户级安装位置为 `~/Applications/DSH.app`。
 
-本仓库是 `github.com/deepseek-ai/deepseek-harness` 的本地 fork，用于长期维护「两窗格 + 项目图谱」定制。
-日常同步上游时，**只允许在 `dsh-sidepane` 分支上操作**，`master` 仅作为上游镜像。
+## 构建
 
-## 分支模型
+在主工作树使用 `$DSH_BUILD_TOOLS/node_modules/.bin` 中的 Node、pnpm，并核对当前仓库的版本约束。执行 `pnpm run package:desktop:mac:arm64:unsigned`。使用本轮构建输出的 DMG 和 DSH.app，核验磁盘映像、macOS 架构、应用身份、版本与 ad hoc 签名。安装前先在临时用户数据目录验证启动。保留开源许可证及第三方声明。
 
-- `master`：只跟随 `origin/master`，不做任何本地提交。
-- `dsh-sidepane`：二开分支，承载全部定制提交。所有构建都从这个分支出。
-- 每次合并前打一个轻量备份 tag：`pre-sync-YYYYMMDD-HHMM`。
+## 执行本机校验安装
 
-## 构建工具链（固定，不依赖临时目录）
+主工作树打包成功后，在该工作树运行下列命令。安装工具位于本机工具目录，随同目录的配置审计脚本一起维护。它会核对应用内的构建 SHA 和签名，并在真实安装前用独立配置副本预演。
 
-```bash
-export DSH_TOOLS="$DSH_BUILD_TOOLS"
-export PATH="$DSH_TOOLS/node_modules/.bin:$PATH"   # node 24.22.3 + pnpm 11.28.5
-export ELECTRON_MIRROR="https://npmmirror.com/mirrors/electron/"
-export ELECTRON_BUILDER_BINARIES_MIRROR="https://npmmirror.com/mirrors/electron-builder-binaries/"
-export DSH_DESKTOP_NPM_REGISTRY="https://registry.npmmirror.com"
-node -v   # 必须是 v24.22.3
+```sh
+app=apps/desktop/.desktop-build/targets/mac-arm64/unsigned-artifacts/mac-arm64/DSH.app
+python3 "$DSH_BUILD_TOOLS/install-verified.py" "$app" "$(git rev-parse master)"
 ```
 
-## 每日同步流程
+## 个人配置和安装
 
-```bash
-cd "$DSH_MAIN_WORKTREE"
-
-# 0. 工作区必须干净；若有未提交改动，先提交到 dsh-sidepane，不要丢弃
-git status --porcelain
-
-# 1. 拉上游（公开仓库，无需登录）
-git fetch origin master
-git fetch origin master:master        # 只更新 master 引用，不切换分支
-
-# 2. 判断是否有新提交
-git log --oneline dsh-sidepane..origin/master
-
-# 3. 备份 + 合并
-git tag "pre-sync-$(date +%Y%m%d-%H%M)"
-git merge --no-ff origin/master
-
-# 4. 冲突处理见下节；解决后提交
-git add -A && git commit
-
-# 5. 校验定制仍在（全部为 true 才继续）
-grep -q "PaneDeck" packages/client/ui-conversation/src/client/skeleton/ConversationPanel.tsx
-grep -q "paneDeck" packages/client/ui-conversation/src/client/apply.ts
-grep -q "parentSession: request.sessionId" packages/api/session-controller/src/commands.ts
-grep -q "productName: 'DSH'" apps/desktop/scripts/electron-builder-config.mjs
-
-# 6. 类型检查 + 单测
-pnpm exec tsc -b packages/client/ui-conversation/tsconfig.client.json
-pnpm exec tsc -p tsconfig.client.json
-pnpm exec vitest run packages/client/ui-conversation
-
-# 7. 打包（不要先跑 prepare:desktop，会因缺 .env.macos 失败）
-pnpm run package:desktop:mac:arm64:unsigned > /tmp/dsh-daily-package.log 2>&1
-tail -5 /tmp/dsh-daily-package.log   # 看到 "DMG:" 行才算成功
-
-# 8. 校验产物
-APP="apps/desktop/.desktop-build/targets/mac-arm64/unsigned-artifacts/mac-arm64/DSH.app"
-codesign --verify --deep --strict "$APP"
-
-# 9. 安装（用户级目录，不碰官方 /Applications/DeepSeek Harness.app）
-ditto "$APP" "$HOME/Applications/DSH.app"
-
-# 10. 归档 DMG 到项目交付目录
-STAMP=$(date +%Y-%m-%d)
-mkdir -p "${DSH_ARCHIVE_DIR:?set the release archive directory}/$STAMP"
-cp apps/desktop/.desktop-build/targets/mac-arm64/unsigned-artifacts/deepseek-harness-*-mac-arm64-unsigned.dmg \
-   "${DSH_ARCHIVE_DIR:?set the release archive directory}/$STAMP/"
-```
-
-打包约 12–18 分钟。构建期间不要改动仓库。
-
-## 冲突处理原则（重要）
-
-冲突文件中，**定制 hunk 一律保留我方（ours）**，其余接受上游（theirs）。重点文件：
-
-| 文件 | 必须保留的定制 |
-|---|---|
-| `packages/client/ui-conversation/src/client/skeleton/ConversationPanel.tsx` | 渲染 `<PaneDeck>`，不再直接 `renderSlot('main.conversation')` |
-| `packages/client/ui-conversation/src/client/apply.ts` | `paneDeck` 实例、`conversation.panes` locale、`main` slot 的 `inject`、`side-chat` / `close-pane` 两条 header action |
-| `packages/api/session-controller/src/commands.ts` | fork meta 写入 `parentSession: request.sessionId`（`origin` 保持 undefined） |
-| `apps/desktop/scripts/electron-builder-config.mjs` | `productName: 'DSH'` |
-| `packages/api/session-controller/tests/session-fork.host.spec.ts` | fork 断言父会话 id |
-| `packages/client/ui-conversation/src/client/panes/*` | 新增文件，上游不应出现同名；若上游新增同名目录，重命名我方文件并同步 import |
-| `packages/client/ui-conversation/tests/pane-graph.client.spec.ts` | 图谱/路径/布局测试 |
-
-**绝对不要**：
-- 把 `PaneDeck` 改回单窗格、或恢复 `ConversationPanel` 直出 slot；
-- 删除 `parentSession` 的 fork 血缘（否则项目图谱断链）；
-- 把 `productName` 改回 `DeepSeek Harness`（会与官方包混淆）；
-- 给二开版配置官方 `publish` / `app-update.yml`（electron-updater 会用官方整包覆盖二开）；
-- 执行 `git push --force`、`git reset --hard` 丢掉提交；
-- 删除用户会话目录或 `~/.dsh` 数据。
-
-## 失败处理
-
-- 合并冲突无法判断 → `git merge --abort`，保留旧版应用，报告冲突文件与上游提交，不安装。
-- 类型检查 / 单测 / 打包失败 → 保留下日志（`/tmp/dsh-daily-package.log`），不安装，报告首个错误。
-- 安装后应用无法启动 → 用 `pre-sync-*` tag 回滚源码，重新打包；旧版应用仍在 `~/Applications/DSH.app` 的上一份 DMG 归档里。
-
-## 版本与更新
-
-本构建是 **unsigned 本地构建**，打包脚本在 unsigned 时 `publish: null`，不会生成 `app-update.yml`，因此**不会接收官方自动更新**。上游同步只能通过上面的 `git fetch + merge + 重打包` 完成，这是刻意设计，避免官方整包覆盖二开。
+1. 确认实际运行的 DSH 可执行文件和它的数据根目录，同时检查自定义位置。分别记录 DSH 家目录、模型与提供商配置、凭证、skills、插件、上下文与会话、工作区、用户保存的 Electron 状态和操作系统偏好。私有备份及比对清单存放于本机受限目录；日志只记计数、摘要或异常类别。
+2. 在退出旧应用前建立基线和可恢复备份。正常退出并等待进程落盘，核对个人配置和会话状态。数据库按一致的快照或逻辑内容比对，单独处理正常的日志、缓存和运行时间戳。不要覆盖用户并行编辑。
+3. 在目标盘的临时目录暂存且验签，保留旧应用，再整体替换用户级 DSH.app。核对替换前后的用户数据。系统级官方应用和数据目录均不作为安装目标。
+4. 按安装包的绝对路径启动，核验实际可执行文件及运行状态，再比对重启前后的个人配置和会话。若发现非预期变化，保留证据、备份和旧应用，区分用户的新修改后再恢复。将通过验证的提交 SHA 和应用指纹记入本地交付记录，供下次检查续跑。

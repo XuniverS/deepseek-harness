@@ -46,6 +46,8 @@ import { ConversationContent } from './skeleton/ConversationContent.tsx'
 import { ConversationPanel } from './skeleton/ConversationPanel.tsx'
 import { PaneDeck } from './panes/deck.ts'
 import type { PaneDeckInjected } from './panes/PaneDeck.tsx'
+import { SideQuoteCard, SideQuoteSelection } from './panes/PaneQuotes.tsx'
+import { captureQuote } from './panes/quote-dom.ts'
 import { ClosePaneAction, SideChatAction } from './panes/PaneActions.tsx'
 import type { ClosePaneActionInjected, SideChatActionInjected } from './panes/PaneActions.tsx'
 import { PANES_NS, en as panesEn, zh as panesZh } from './panes/panes-locale.ts'
@@ -165,10 +167,6 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
   const fileUploadLimit = config.maxConcurrentFileUploads
   const workspaceNavigation = ctx.get('uiWorkspace') as WorkspaceNavigation
   const uiConversation = new UiConversation(ctx, sessions)
-  const paneDeck = new PaneDeck(sessions, (sessionId) => {
-    workspaceNavigation.openSession(sessionId)
-  })
-  ctx.effect(() => () => { paneDeck.dispose() }, 'ui-conversation: pane deck')
   uiConversation.userText.register(sessionReferenceRule)
   uiConversation.userText.register(collapseWhitespaceRule)
   uiConversation.userText.register(trimWhitespaceRule)
@@ -310,6 +308,14 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
   })
 
   const inputHub = new InputHub(ctx, t)
+  const paneDeck = new PaneDeck(sessions, (sessionId) => { workspaceNavigation.openSession(sessionId) },
+    (sessionId, text) => {
+      const shell = inputHub.shell(sessionId)
+      const inserted = shell.insertQuote(text)
+      if (inserted) shell.actions.persistDraft()
+      return inserted
+    }, () => localStorage, kind => ctx.locale.bind(PANES_NS)(`quote.error.${kind}`))
+  ctx.effect(() => () => { paneDeck.dispose() }, 'ui-conversation: pane deck')
   const composerBlocks = new ComposerBlockRegistry()
 
   ctx.inject(['commandUi'], (scope) => {
@@ -598,7 +604,7 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
       key: 'conversation',
       locale: PANES_NS,
       children: { 'main.conversation': { kind: 'single', scope: 'session-maybe', inject: shellInjected } },
-      inject: (): PaneDeckInjected => ({ panes: paneDeck.faceOf() }),
+      inject: (): PaneDeckInjected => ({ panes: paneDeck.faceOf(), hooks: { paneDeck: paneDeck.store } }),
     }, ConversationPanel)
     yield registerConversationRoot()
     yield registerConversationContent()
@@ -624,10 +630,45 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
     id: 'close-pane',
     locale: PANES_NS,
     inject: (sessionId: SessionId): ClosePaneActionInjected => ({
-      side: paneDeck.isSide(sessionId),
+      hooks: { paneDeck: paneDeck.store },
       close: () => { paneDeck.closeSession(sessionId) },
     }),
   }, ClosePaneAction)), 'ui-conversation: close-pane action')
+
+  ctx.effect(() => uiConversation.interactions.register({
+    id: 'side-quote',
+    onInteraction(request) {
+      if (request.trigger !== 'selection' || request.readText() === null) return
+      const selection = document.getSelection()
+      const node = selection?.anchorNode
+      const element = node instanceof Element ? node : node?.parentElement
+      const pane = element?.closest<HTMLElement>('[data-pane-primary], [data-pane-side]')
+      if (pane === null || pane === undefined || captureQuote(pane, selection) === undefined) return
+      const session = sessions.binding(request.sessionId)?.session.getSnapshot()
+      if (session === undefined || session.removed || session.subagent !== null) return
+      request.open()
+    },
+  }), 'ui-conversation: side quote selection')
+  const selectionActions = () => ({
+    panes: paneDeck.faceOf(),
+    hooks: { paneDeck: paneDeck.store, interactionIds: uiConversation.interactions },
+    quoteLabel: () => ctx.locale.bind('messageQuotes')('quote.add'),
+  })
+  ctx.effect(() => slots.inject('conversation.chat.text-interaction', function* () {
+    yield slots.register({
+      name: 'conversation.chat.text-interaction', key: 'side-quote', locale: PANES_NS,
+      inject: selectionActions,
+    }, SideQuoteSelection)
+    yield slots.register({
+      name: 'conversation.chat.text-interaction', key: 'quote', priority: -10, locale: PANES_NS,
+      inject: selectionActions,
+    }, SideQuoteSelection)
+  }), 'ui-conversation: side quote surface')
+
+  ctx.effect(() => slots.inject('conversation.input.dock', () => slots.register({
+    name: 'conversation.input.dock', id: 'side-quote-source', locale: PANES_NS,
+    inject: () => ({ panes: paneDeck.faceOf(), hooks: { paneDeck: paneDeck.store } }),
+  }, SideQuoteCard)), 'ui-conversation: side quote source')
 
   ctx.plugin(ConversationController, {
     input: inputHub,

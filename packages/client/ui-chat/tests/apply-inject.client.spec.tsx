@@ -182,8 +182,8 @@ describe('Chat inject API', () => {
           request.open()
         },
       })
-      expect(first.hooks.interactionIds.getSnapshot()).toEqual(['selection-menu'])
-      expect(second.hooks.interactionIds.getSnapshot()).toEqual(['selection-menu'])
+      expect(first.hooks.interactionIds.getSnapshot()).toEqual(['side-quote', 'selection-menu'])
+      expect(second.hooks.interactionIds.getSnapshot()).toEqual(['side-quote', 'selection-menu'])
       const nativeMenu = vi.fn()
       expect(first.dispatchInteraction({
         trigger: 'selection', hasSelection: true, readText: () => 'first selection', preventDefault: nativeMenu,
@@ -200,7 +200,7 @@ describe('Chat inject API', () => {
         { sessionId: secondId, text: 'second selection' },
       ])
       dispose()
-      expect(first.hooks.interactionIds.getSnapshot()).toEqual([])
+      expect(first.hooks.interactionIds.getSnapshot()).toEqual(['side-quote'])
       expect(second.dispatchInteraction(contextMenu)).toBeNull()
       expect(nativeMenu).toHaveBeenCalledOnce()
     } finally {

@@ -89,6 +89,30 @@
   stroke-linecap: round;
 }
 
+.link[data-quote] {
+  stroke: #a578ed;
+  stroke-width: 5;
+  cursor: pointer;
+}
+
+.quoteDetail {
+  display: grid;
+  gap: 6px;
+  padding: 8px;
+  border: 0;
+  border-inline-start: 2px solid #a578ed;
+  border-radius: 6px;
+  background: #a578ed20;
+  color: inherit;
+  text-align: start;
+  font: inherit;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.quoteDetail span { max-height: 8em; overflow: auto; white-space: pre-wrap; }
+.quoteDetail strong { font-weight: 500; }
+
 .arrowForward {
   fill: var(--dsw-alias-state-business-primary);
 }

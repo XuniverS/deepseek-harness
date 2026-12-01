@@ -1,4 +1,6 @@
 /** Header buttons on every conversation pane: derive a side chat, or close this side pane. */
+import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
+import type { PaneDeckState } from './deck.ts'
 import type { ReactNode } from 'react'
 import { Button, IconBranchOutlineRegular, IconCloseOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
@@ -13,7 +15,7 @@ export interface SideChatActionInjected {
 /** Action face injected into the close-pane header button. */
 export interface ClosePaneActionInjected {
   /** Whether this conversation occupies a side pane. */
-  readonly side: boolean
+  readonly hooks: { paneDeck: ObservableSnapshot<PaneDeckState> }
   /** Close this pane. */
   readonly close: () => void
 }
@@ -57,7 +59,8 @@ export function SideChatAction({ openSide, t }: SideChatActionProps): ReactNode 
  * @param props - injected pane state and close gesture and copy.
  * @returns the close button on a side pane, otherwise nothing.
  */
-export function ClosePaneAction({ side, close, t }: ClosePaneActionProps): ReactNode {
+export function ClosePaneAction({ usePaneDeck, sessionId, close, t }: ClosePaneActionProps): ReactNode {
+  const side = usePaneDeck(state => state.panes.some(pane => pane.sessionId === sessionId))
   if (!side) return null
   return (
     <Tooltip label={t('action.close')} side="bottom" delayMs={400}>

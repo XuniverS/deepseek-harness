@@ -6,7 +6,9 @@
  */
 import { createSnapshotStore, type ObservableSnapshot, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { ISessions, SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
-import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import { SessionSeq, type SessionId } from '@deepseek-ai/dsh-session/types'
+import { shortenTitle } from './project-graph.ts'
+import { readQuoteLinks, saveQuoteLink, type QuoteAnchor, type QuoteLink } from './quote-links.ts'
 
 declare module '@deepseek-ai/dsh-api-session-controller/client' {
   interface SessionReferenceSourceMap {
@@ -23,13 +25,19 @@ export interface SidePaneState {
   readonly parentSessionId: SessionId | undefined
 }
 
+/** Maximum simultaneously visible conversation columns. */
+export type PaneColumns = 2 | 3 | 4
+
 /** Observable deck state. */
 export interface PaneDeckState {
+  columns: PaneColumns
   panes: readonly SidePaneState[]
   /** Number of side conversations still being prepared. */
   opening: number
   /** Last creation failure, cleared by the next gesture. */
   error: string | undefined
+  quotes: readonly QuoteLink[]
+  jump: { readonly link: QuoteLink; readonly serial: number } | undefined
 }
 
 /** Action face shared with the deck chrome and the per-Session header buttons. */
@@ -37,9 +45,13 @@ export interface PaneDeckFace {
   /** Observable deck snapshot. */
   readonly state: ObservableSnapshot<PaneDeckState>
   /** Fork a new side conversation from this conversation and insert it to its right. */
-  openSide(sessionId: SessionId): void
+  openSide(sessionId: SessionId, anchor?: QuoteAnchor): void
+  /** Open the original conversation and load the selected passage. */
+  openSource(link: QuoteLink): void
   /** Show an already existing conversation as a side pane at the far right. */
-  openSession(sessionId: SessionId): void
+  openSession(sessionId: SessionId, fromId?: SessionId): void
+  /** Set visible column capacity; shrinking keeps the newest end of the path. */
+  setColumns(columns: PaneColumns): void
   /** Close one pane by pane identity. */
   close(paneId: string): void
   /** Close the pane displaying this conversation, when there is one. */
@@ -56,7 +68,7 @@ export interface PaneDeckFace {
   dismissError(): void
 }
 
-const EMPTY: PaneDeckState = { panes: [], opening: 0, error: undefined }
+const EMPTY: PaneDeckState = { columns: 2, panes: [], opening: 0, error: undefined, quotes: [], jump: undefined }
 
 /**
  * Own the deck's side panes and their retained Session references.
@@ -64,25 +76,33 @@ const EMPTY: PaneDeckState = { panes: [], opening: 0, error: undefined }
  * conversation's retention.
  */
 export class PaneDeck {
+  /** Current columns, retained panes, excerpt edges and pending navigation. */
   readonly store: SnapshotStore<PaneDeckState>
   private readonly references = new Map<string, SessionReference>()
   private readonly face: PaneDeckFace
   private sequence = 0
   private disposed = false
+  private isDisposed(): boolean { return this.disposed }
+  private main: SessionId | undefined
 
   /**
    * @param sessions - Client Session Controller.
    * @param promote - Make a conversation the app's main view (left pane).
    */
   constructor(
-    private readonly sessions: ISessions,
+    private readonly sessions: Pick<ISessions, 'list' | 'binding' | 'fork' | 'retain'>,
     private readonly promote: (sessionId: SessionId) => void = () => {},
+    private readonly seedQuote?: (sessionId: SessionId, text: string) => boolean,
+    private readonly getStorage: () => Storage = () => localStorage,
+    private readonly quoteError: (kind: 'storage' | 'draft' | 'source' | 'title') => string = kind => kind,
   ) {
-    this.store = createSnapshotStore<PaneDeckState>(EMPTY)
+    this.store = createSnapshotStore<PaneDeckState>({ ...EMPTY, quotes: this.readQuotes() })
     this.face = {
       state: this.store,
-      openSide: (sessionId) => { void this.openSide(sessionId) },
-      openSession: (sessionId) => { this.openSession(sessionId) },
+      openSide: (sessionId, anchor) => { void this.openSide(sessionId, anchor) },
+      openSource: (link) => { void this.openSource(link) },
+      openSession: (sessionId, fromId) => { this.openSession(sessionId, fromId) },
+      setColumns: (columns) => { this.setColumns(columns) },
       close: (paneId) => { this.close(paneId) },
       closeSession: (sessionId) => { this.closeSession(sessionId) },
       closeAll: () => { this.closeAll() },
@@ -93,50 +113,122 @@ export class PaneDeck {
     }
   }
 
-  /** Stable face handed to slot entries. */
+  /**
+   * Expose the deck to its slot entries.
+   * @returns Stable actions and observable state.
+   */
   faceOf(): PaneDeckFace {
     return this.face
   }
 
-  /** Fork a side conversation from a conversation and place it to the right. */
-  async openSide(parentSessionId: SessionId): Promise<void> {
-    if (this.disposed) return
-    this.patch({ opening: this.store.getSnapshot().opening + 1, error: undefined })
+  /**
+   * Fork a conversation into the next column.
+   * @param parentSessionId - source conversation shown in the deck.
+   * @param anchor - selected message excerpt to preserve as the child draft.
+   */
+  async openSide(parentSessionId: SessionId, anchor?: QuoteAnchor): Promise<void> {
+    if (this.isDisposed() || this.store.getSnapshot().opening > 0) return
+    this.patch({ opening: 1, error: undefined })
     try {
-      // A side pane that starts its own side chat takes the left main seat:
-      // the deck never shows more than the two-pane main + side pair.
-      if (this.isSide(parentSessionId)) this.promote(parentSessionId)
-      const childId = await this.forkOrCreate(parentSessionId)
-      if (this.disposed) return
-      this.adopt(childId, parentSessionId)
+      const startedMain = this.main
+      let published: SessionId | undefined
+      const childId = await this.sessions.fork({
+        sessionId: parentSessionId, origin: 'side', increaseTitle: anchor === undefined,
+        ...(anchor === undefined ? {} : { atSeq: anchor.seq }),
+        onCreated: (id) => { published = id },
+      }).catch((error: unknown) => {
+        if (published === undefined) throw error
+        if (!this.isDisposed()) this.patch({ error: errorText(error) })
+        return published
+      })
+      if (this.isDisposed()) return
+      const visible = this.main === startedMain && (parentSessionId === this.main || this.isSide(parentSessionId))
+      if (visible) this.adopt(childId, parentSessionId, parentSessionId)
+      if (anchor === undefined) return
+      // The pending draft and title outlive closing the pane or opening a different project.
+      const reference = this.sessions.retain(childId, { source: 'sidePane', facets: { conversation: true } })
+      try {
+        const link: QuoteLink = { ...anchor, parent: parentSessionId, child: childId }
+        try { saveQuoteLink(this.getStorage(), link) }
+        catch (error) {
+          console.error('Could not save side-chat quote link', error)
+          this.patch({ error: this.quoteError('storage') })
+        }
+        this.patch({ quotes: [...this.store.getSnapshot().quotes, link] })
+        await reference.ready
+        if (this.isDisposed()) return
+        if (!this.seedQuote?.(childId, anchor.text)) this.patch({ error: this.quoteError('draft') })
+        const title = shortenTitle(anchor.text.trim().replace(/\s+/gu, ' '), 64)
+        const renamed = await reference.binding.session.rename(title)
+        if (!this.isDisposed() && !renamed.ok) this.patch({ error: this.quoteError('title') })
+      } finally {
+        reference.release()
+      }
     } catch (error) {
-      if (!this.disposed) this.patch({ error: errorText(error) })
+      if (!this.isDisposed()) this.patch({ error: errorText(error) })
     } finally {
-      if (!this.disposed) this.patch({ opening: this.store.getSnapshot().opening - 1 })
+      if (!this.isDisposed()) this.patch({ opening: 0 })
     }
   }
 
-  /** Show an existing conversation as a side pane. */
-  openSession(sessionId: SessionId): void {
-    if (this.disposed || this.isSide(sessionId)) return
+  private readQuotes(): readonly QuoteLink[] {
+    try { return readQuoteLinks(this.getStorage()) }
+    catch (error) {
+      console.error('Could not load side-chat quote links', error)
+      return []
+    }
+  }
+
+  private async openSource(link: QuoteLink): Promise<void> {
+    if (this.isDisposed()) return
     this.patch({ error: undefined })
     try {
-      this.adopt(sessionId, this.parentOf(sessionId))
+      const row = this.sessions.list.getSnapshot().byId[link.parent]
+      if (row === undefined) throw new Error(this.quoteError('source'))
+      if ((row.retainedBy.mainView ?? 0) === 0 && !this.isSide(link.parent)) {
+        this.promote(link.parent)
+        this.main = link.parent
+        this.adopt(link.child, link.parent, link.parent)
+      }
+      const jump = { link, serial: ++this.sequence }
+      this.patch({ jump })
+      const pane = this.store.getSnapshot().panes.find(candidate => candidate.sessionId === link.parent)
+      if (pane !== undefined) await this.references.get(pane.id)?.ready
+      await this.sessions.binding(link.parent)?.session.loadThrough(SessionSeq(link.seq))
+    } catch (error) {
+      if (!this.isDisposed()) this.patch({ error: errorText(error) })
+    }
+  }
+
+  /**
+   * Open an existing conversation in a side pane.
+   * @param sessionId - conversation to retain.
+   * @param fromId - optional originating column after which to insert it.
+   */
+  openSession(sessionId: SessionId, fromId?: SessionId): void {
+    if (this.isDisposed() || this.main === sessionId || this.isSide(sessionId)) return
+    this.patch({ error: undefined })
+    try {
+      this.adopt(sessionId, this.parentOf(sessionId), fromId)
     } catch (error) {
       this.patch({ error: errorText(error) })
     }
   }
 
-  /** Close one pane and release the Session reference that kept it open. */
+  /**
+   * Release one side pane.
+   * @param paneId - visible pane identity.
+   */
   close(paneId: string): void {
     const pane = this.store.getSnapshot().panes.find(candidate => candidate.id === paneId)
     if (pane === undefined) return
-    this.references.get(paneId)?.release()
-    this.references.delete(paneId)
-    this.patch({ panes: this.store.getSnapshot().panes.filter(candidate => candidate.id !== paneId) })
+    this.replacePanes(this.store.getSnapshot().panes.filter(candidate => candidate.id !== paneId))
   }
 
-  /** Close the pane that displays one conversation. */
+  /**
+   * Release the visible pane for a Session.
+   * @param sessionId - conversation to close.
+   */
   closeSession(sessionId: SessionId): void {
     const pane = this.store.getSnapshot().panes.find(candidate => candidate.sessionId === sessionId)
     if (pane !== undefined) this.close(pane.id)
@@ -144,14 +236,22 @@ export class PaneDeck {
 
   /** Close every side pane. */
   closeAll(): void {
-    for (const pane of this.store.getSnapshot().panes) {
-      this.references.get(pane.id)?.release()
-      this.references.delete(pane.id)
-    }
-    this.patch({ panes: [] })
+    this.replacePanes([])
   }
 
-  /** Whether one conversation occupies a side pane. */
+  /**
+   * Keep the rightmost conversations visible.
+   * @param columns - maximum simultaneous panes.
+   */
+  setColumns(columns: PaneColumns): void {
+    this.fit(this.store.getSnapshot().panes, columns)
+  }
+
+  /**
+   * Check the currently retained columns.
+   * @param sessionId - conversation to locate.
+   * @returns Whether a visible side pane retains this conversation.
+   */
   isSide(sessionId: SessionId): boolean {
     return this.store.getSnapshot().panes.some(pane => pane.sessionId === sessionId)
   }
@@ -162,10 +262,12 @@ export class PaneDeck {
    * @param mainSessionId - the currently selected main conversation.
    */
   reconcileMain(mainSessionId: SessionId | undefined): void {
-    if (mainSessionId === undefined) return
-    for (const pane of this.store.getSnapshot().panes) {
-      if (pane.sessionId === mainSessionId) this.close(pane.id)
-    }
+    if (mainSessionId === this.main) return
+    this.main = mainSessionId
+    const panes = this.store.getSnapshot().panes
+    if (panes.length === 0) return
+    const index = panes.findIndex(pane => pane.sessionId === mainSessionId)
+    this.replacePanes(index < 0 ? [] : panes.slice(index + 1))
   }
 
   /** Release every retained reference. */
@@ -176,31 +278,41 @@ export class PaneDeck {
     this.store.set(EMPTY)
   }
 
-  private async forkOrCreate(parentSessionId: SessionId): Promise<SessionId> {
+  private adopt(sessionId: SessionId, parentSessionId: SessionId | undefined, fromId?: SessionId): SessionReference {
+    const id = `pane-${++this.sequence}`
+    const reference = this.sessions.retain(sessionId, { source: 'sidePane', facets: { conversation: true } })
+    void reference.ready.catch(() => { /* The conversation renders its own open failure. */ })
+    this.references.set(id, reference)
+    const { panes, columns } = this.store.getSnapshot()
+    const end = fromId === undefined ? panes.length
+      : fromId === this.main ? 0 : panes.findIndex(pane => pane.sessionId === fromId) + 1
     try {
-      return await this.sessions.fork({ sessionId: parentSessionId, increaseTitle: true, origin: 'side' })
+      this.fit([...panes.slice(0, end), { id, sessionId, parentSessionId }], columns)
     } catch (error) {
-      // A conversation the Host cannot fork still deserves a side pane; an
-      // empty child in the same directory connects by lineage but not context.
-      const cwd = this.sessions.list.getSnapshot().byId[parentSessionId]?.cwd
-      console.warn('[ui-conversation] side pane fork failed, creating a blank child:', error)
-      return cwd === undefined ? await this.sessions.create() : await this.sessions.create({ cwd })
+      this.references.delete(id)
+      reference.release()
+      throw error
     }
+    return reference
   }
 
-  private adopt(sessionId: SessionId, parentSessionId: SessionId | undefined): void {
-    // One side pane at a time: a new side chat takes the previous one's seat.
-    this.closeAll()
-    const id = `pane-${++this.sequence}`
-    const reference = this.sessions.retain(sessionId, {
-      source: 'sidePane',
-      facets: { conversation: true },
-    })
-    this.references.set(id, reference)
-    this.patch({ panes: [{ id, sessionId, parentSessionId }] })
-    void reference.ready.catch(() => {
-      // The pane stays; its conversation renders its own open failure.
-    })
+  private fit(panes: readonly SidePaneState[], columns: PaneColumns): void {
+    const promoted = panes[panes.length - columns]
+    if (promoted !== undefined) {
+      this.promote(promoted.sessionId)
+      this.main = promoted.sessionId
+    }
+    this.replacePanes(panes.slice(-(columns - 1)), columns)
+  }
+
+  private replacePanes(panes: readonly SidePaneState[], columns = this.store.getSnapshot().columns): void {
+    const keep = new Set(panes.map(pane => pane.id))
+    for (const [id, reference] of this.references) {
+      if (keep.has(id)) continue
+      this.references.delete(id)
+      reference.release()
+    }
+    this.patch({ panes, columns })
   }
 
   private parentOf(sessionId: SessionId): SessionId | undefined {
@@ -209,9 +321,12 @@ export class PaneDeck {
 
   private patch(next: Partial<PaneDeckState>): void {
     this.store.update((draft) => {
+      if (next.columns !== undefined) draft.columns = next.columns
       if (next.panes !== undefined) draft.panes = next.panes
       if (next.opening !== undefined) draft.opening = next.opening
       if ('error' in next) draft.error = next.error
+      if (next.quotes !== undefined) draft.quotes = [...next.quotes]
+      if ('jump' in next) draft.jump = next.jump
     })
   }
 }

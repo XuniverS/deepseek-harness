@@ -2,17 +2,20 @@
 import type { ReactNode } from 'react'
 import {
   Button, IconBranchOutlineRegular, IconCloseOutlineRegular, IconCopyOutlineRegular,
-  IconLayersOutlineRegular, PathLabel, StateDot, Tooltip, useClipboardCopy,
+  IconLayersOutlineRegular, StateDot, Tooltip, useClipboardCopy,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { PaneColumns } from './deck.ts'
 import css from './PaneTopBar.module.css'
 
 /** Inputs of the deck's window bar. */
 export interface PaneTopBarProps {
   /** Title of the leftmost conversation, absent while none is open. */
   readonly primaryTitle: string | undefined
-  /** Artifact path of the leftmost conversation. */
+  /** Title path of the most recently opened conversation. */
   readonly primaryPath: string | undefined
+  readonly columns: PaneColumns
+  readonly onColumns: (value: PaneColumns) => void
   /** Number of panes including the leftmost one. */
   readonly paneCount: number
   /** Side conversations still being prepared. */
@@ -45,7 +48,7 @@ export function PaneTopBar(props: PaneTopBarProps): ReactNode {
       </div>
       <div className={css.pathRow}>
         {hasPath
-          ? <PathLabel className={css.path} path={path} />
+          ? <span className={css.path} title={path} data-pane-path>{path}</span>
           : <span className={css.pathMissing}>{props.t('bar.pathUnavailable')}</span>}
         {hasPath && (
           <Tooltip label={copied ? props.t('bar.copied') : props.t('bar.copyPath')} side="bottom" delayMs={400}>
@@ -68,7 +71,14 @@ export function PaneTopBar(props: PaneTopBarProps): ReactNode {
             {props.t('bar.preparing')}
           </span>
         )}
-        <span className={css.count}>{props.t('bar.count', { count: props.paneCount })}</span>
+        <label className={css.columns}>
+          <select aria-label={props.t('bar.columns')} value={props.columns}
+            onChange={(event) => { props.onColumns(Number(event.target.value) as PaneColumns) }}>
+            {([2, 3, 4] as const).map(value => <option value={value} key={value}>
+              {props.t('bar.columnCount', { count: value })}
+            </option>)}
+          </select>
+        </label>
         {props.paneCount > 1 && (
           <Button size="sm" variant="ghost" className={css.closePane} onClick={props.onCloseAll}>
             <IconCloseOutlineRegular size={14} />
@@ -92,7 +102,7 @@ export function PaneTopBar(props: PaneTopBarProps): ReactNode {
             variant="outline"
             icon={<IconBranchOutlineRegular size={15} />}
             onClick={props.onNewSide}
-            disabled={props.primaryTitle === undefined}
+            disabled={props.primaryTitle === undefined || props.opening}
           >
             {props.t('bar.newSide')}
           </Button>
