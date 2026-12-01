@@ -665,8 +665,8 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
     }, SideQuoteSelection)
   }), 'ui-conversation: side quote surface')
 
-  ctx.effect(() => slots.inject('conversation.input.dock', () => slots.register({
-    name: 'conversation.input.dock', id: 'side-quote-source', locale: PANES_NS,
+  ctx.effect(() => slots.inject('conversation.input.context', () => slots.register({
+    name: 'conversation.input.context', id: 'side-quote-source', locale: PANES_NS,
     inject: () => ({ panes: paneDeck.faceOf(), hooks: { paneDeck: paneDeck.store } }),
   }, SideQuoteCard)), 'ui-conversation: side quote source')
 

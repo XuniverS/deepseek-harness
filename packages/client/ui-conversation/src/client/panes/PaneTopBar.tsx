@@ -42,14 +42,10 @@ export function PaneTopBar(props: PaneTopBarProps): ReactNode {
   const hasPath = props.primaryPath !== undefined
   return (
     <header className={css.bar} data-pane-top-bar>
-      <div className={css.identity}>
-        <span className={css.badge}>{props.t('bar.primary')}</span>
-        <span className={css.title}>{props.primaryTitle ?? props.t('bar.noSession')}</span>
-      </div>
       <div className={css.pathRow}>
         {hasPath
           ? <span className={css.path} title={path} data-pane-path>{path}</span>
-          : <span className={css.pathMissing}>{props.t('bar.pathUnavailable')}</span>}
+          : <span className={css.pathMissing}>{props.primaryTitle ?? props.t('bar.noSession')}</span>}
         {hasPath && (
           <Tooltip label={copied ? props.t('bar.copied') : props.t('bar.copyPath')} side="bottom" delayMs={400}>
             <Button

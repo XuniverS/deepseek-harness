@@ -1,5 +1,5 @@
 - banner:
-  - text: Main pane Quote history /Quote history
+  - text: /Quote history
   - button "Copy path"
   - combobox "Conversation columns":
     - option "2 columns" [selected]

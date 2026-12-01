@@ -1,5 +1,6 @@
 /** Pane-local excerpt gestures and non-destructive transcript highlights. */
 import { useEffect, useId, useRef, useState, type RefObject } from 'react'
+import { IconPaperclipOutlineRegular, IconCloseOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { createPortal } from 'react-dom'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -183,12 +184,37 @@ export function SideQuoteSelection({ sessionId, panes, usePaneDeck, useInteracti
   </div>
 }
 
-/** Show the durable source of this side chat immediately above the composer. */
-export function SideQuoteCard({ sessionId, panes, usePaneDeck, t }: PropsRuntime<'conversation.input.dock'>
+/** Keep the selected excerpt with the question and offer the backlink after submission. */
+export function SideQuoteCard({ sessionId, panes, usePaneDeck, t }: PropsRuntime<'conversation.input.context'>
   & PropsLocale<'conversation.panes'> & QuoteActions) {
-  const link = usePaneDeck(state => state.quotes.find(candidate => candidate.child === sessionId))
-  if (link === undefined) return null
-  return <button type="button" className={css.sourceCard} title={link.text} onClick={() => { panes.openSource(link) }}>
-    {t('quote.source')} · {link.text}
-  </button>
+  const pending = usePaneDeck(state => state.pendingQuotes.find(candidate => candidate.child === sessionId))
+  const confirmed = usePaneDeck(state => state.quotes.find(candidate => candidate.child === sessionId))
+  const [expanded, setExpanded] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const previewId = useId()
+  const excerpt = pending ?? confirmed
+  if (excerpt === undefined) return null
+  return <div className={css.excerpt} data-composer-context onKeyDown={(event) => {
+    if (event.key === 'Escape' && expanded) {
+      event.stopPropagation()
+      setExpanded(false)
+      trigger.current?.focus()
+    }
+  }}>
+    <button ref={trigger} type="button" className={css.excerptChip} aria-expanded={expanded}
+      aria-controls={expanded ? previewId : undefined} onClick={() => { setExpanded(value => !value) }}>
+      <IconPaperclipOutlineRegular size={14} />
+      {pending === undefined ? t('quote.confirmed') : t('quote.selected', { count: 1 })}
+    </button>
+    {expanded && <div id={previewId} className={css.excerptPreview}>
+      <blockquote>{excerpt.text}</blockquote>
+      {pending !== undefined
+        ? <button type="button" className={css.excerptAction} onClick={() => { setExpanded(false); panes.clearPending(sessionId) }}>
+          <IconCloseOutlineRegular size={13} />{t('quote.remove')}
+        </button>
+        : confirmed !== undefined && <button type="button" className={css.excerptAction} onClick={() => { panes.openSource(confirmed) }}>
+          {t('quote.source')}
+        </button>}
+    </div>}
+  </div>
 }
