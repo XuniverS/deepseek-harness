@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest'
 import type { SessionListState, SessionSummary } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import {
-  buildProjectGraph, layoutProjectGraph, relationsOf,
+  buildProjectGraph, conversationPath, layoutProjectGraph, relationsOf,
 } from '../src/client/panes/project-graph.ts'
-import { sessionStorePath } from '../src/client/panes/pane-paths.ts'
+import type { QuoteLink } from '../src/client/panes/quote-links.ts'
 
 function row(id: string, extra: Partial<SessionSummary> = {}): SessionSummary {
   return {
@@ -21,7 +21,7 @@ function row(id: string, extra: Partial<SessionSummary> = {}): SessionSummary {
 function list(rows: readonly SessionSummary[]): SessionListState {
   return {
     ids: rows.map(item => item.id),
-    byId: Object.fromEntries(rows.map(item => [item.id, item])) as SessionListState['byId'],
+    byId: Object.fromEntries(rows.map(item => [item.id, item])),
     phase: 'ready',
     projectionsBySession: {},
   }
@@ -74,9 +74,30 @@ describe('project conversation graph', () => {
   })
 })
 
-describe('session store path', () => {
-  it('mirrors the host project directory and session segment', () => {
-    expect(sessionStorePath('/Users/dev/proj', 'sess-1' as SessionId)).toBe('~/.dsh/sessions/--Users-dev-proj--/sess-1')
-    expect(sessionStorePath(undefined, 'sess-1' as SessionId)).toBe('~/.dsh/sessions/_no-cwd/sess-1')
+describe('conversation title paths', () => {
+  it('uses exact excerpt links to order siblings and reconstruct renamed ancestors', () => {
+    const links = ['z', 'b', 'leaf'].map((child, index): QuoteLink => ({
+      parent: (child === 'leaf' ? 'z' : 'a') as SessionId, child: child as SessionId,
+      seq: index + 1, turn: index, source: 0, start: 0, end: 1, raw: 'x', text: 'x',
+    }))
+    const state = list([
+      row('b', { cwd: '/proj', displayTitle: 'Later' }), row('z', { cwd: '/proj', displayTitle: 'etcd' }),
+      row('leaf', { cwd: '/proj', displayTitle: 'Raft', blank: true }), row('a', { cwd: '/proj', displayTitle: 'K8s' }),
+    ])
+    const graph = buildProjectGraph(state, '/proj', links)
+    expect(graph.nodes.map(node => node.id)).toEqual(['a', 'z', 'b', 'leaf'])
+    expect(conversationPath(graph, 'leaf' as SessionId)).toBe('/K8s/etcd/Raft')
+    expect(relationsOf(graph, 'z' as SessionId).backward[0]?.id).toBe('a')
+  })
+
+  it('breaks cycles deterministically, including self references', () => {
+    const rows = ['b', 'c', 'a', 'self'].map((id, index) => row(id, {
+      cwd: '/proj', parentId: ['a', 'b', 'c', 'self'][index] as SessionId,
+    }))
+    const graph = buildProjectGraph(list(rows), '/proj')
+    expect(graph).toEqual(buildProjectGraph(list(rows.reverse()), '/proj'))
+    expect(graph.edges).toEqual([{ from: 'a', to: 'b' }, { from: 'b', to: 'c' }])
+    expect(conversationPath(graph, 'c' as SessionId)).toBe('/a/b/c')
+    expect(conversationPath(graph, 'self' as SessionId)).toBe('/self')
   })
 })

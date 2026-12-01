@@ -25,15 +25,13 @@
   display: flex;
   flex-direction: column;
   flex: 1 1 0;
-  min-width: 360px;
+  min-width: min(280px, 76vw);
   min-height: 0;
   overflow: hidden;
+  scroll-snap-align: end;
 }
 
 .pane[data-pane-side] {
-  flex: 0 1 44%;
-  min-width: 320px;
-  max-width: calc(100% - 360px);
   border-left: 0.5px solid var(--dsw-alias-border-l3);
   box-shadow: -8px 0 18px rgb(0 0 0 / 4%);
   background: var(--dsw-alias-bg-base);

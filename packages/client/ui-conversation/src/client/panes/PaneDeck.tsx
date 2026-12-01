@@ -1,27 +1,22 @@
-/**
- * Conversation pane deck: the leftmost main conversation and its side chats.
- *
- * Starting a side chat forks the conversation it was started from, so the new
- * pane inherits that context; the previous conversation keeps the left main
- * position and the new one opens to its right. The window bar above the deck
- * always names the leftmost pane and shows its session path.
- */
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+/** Ordered conversation columns, their title path, and the current project graph. */
+import { Fragment, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import type { InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
-import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
+import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
+import type { SessionListState, SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { workspaceTitleOf } from '@deepseek-ai/dsh-util-workspace-path'
-import type { PaneDeckFace } from './deck.ts'
-import { sessionStorePath } from './pane-paths.ts'
-import { buildProjectGraph } from './project-graph.ts'
+import type { PaneDeckFace, PaneDeckState } from './deck.ts'
+import { buildProjectGraph, conversationPath } from './project-graph.ts'
 import { PaneTopBar } from './PaneTopBar.tsx'
 import { ProjectGraphOverlay } from './ProjectGraphOverlay.tsx'
+import { PaneQuotes } from './PaneQuotes.tsx'
+import type { QuoteLink } from './quote-links.ts'
 import css from './PaneDeck.module.css'
 
 /** Business callbacks injected into the deck. */
 export interface PaneDeckInjected {
-  /** Side-pane face shared with the deck chrome and header actions. */
   readonly panes: PaneDeckFace
+  readonly hooks: { paneDeck: ObservableSnapshot<PaneDeckState> }
 }
 
 /** Full props composed from the slot contract. */
@@ -31,118 +26,93 @@ export type PaneDeckProps =
   & InjectFace<PaneDeckInjected>
   & PropsLocale<'conversation.panes'>
 
-/** The main conversation selected by the workspace navigation. */
+function ConversationColumn({ sessionId, reference, primary, panes, renderSlot, SessionProvider, quotes, titles, jump, t, width }:
+  Pick<PaneDeckProps, 'panes' | 'renderSlot' | 't' | 'SessionProvider'> & {
+    sessionId: SessionId | undefined
+    reference: SessionReference | undefined
+    primary: boolean
+    quotes: readonly QuoteLink[]
+    titles: ReadonlyMap<SessionId, string>
+    jump: PaneDeckState['jump']
+    width?: number | undefined
+  }): ReactNode {
+  const root = useRef<HTMLElement>(null)
+  const conversation = renderSlot('main.conversation', {})
+  return <section ref={root} className={css.pane} data-pane-session={sessionId}
+    data-pane-primary={primary || undefined} data-pane-side={!primary || undefined}
+    aria-label={t(primary ? 'bar.primary' : 'bar.side')}
+    style={width === undefined ? undefined : { flex: `0 0 ${width}px` }}>
+    <SessionProvider {...(primary ? {} : { session: reference })} empty={() => conversation}>{conversation}</SessionProvider>
+    <PaneQuotes pane={root} sessionId={sessionId} panes={panes} quotes={quotes} titles={titles} jump={jump} t={t} />
+  </section>
+}
+
 function mainSessionId(state: SessionListState): SessionId | undefined {
-  for (const row of Object.values(state.byId)) {
-    if ((row.retainedBy.mainView ?? 0) > 0) return row.id
-  }
-  return undefined
+  return Object.values(state.byId).find(row => (row.retainedBy.mainView ?? 0) > 0)?.id
 }
 
 /**
- * Render the deck: window bar, pane row, and the project graph sheet.
- * @param props - frame runtime, the indexed Conversation renderer, deck face, and copy.
+ * Render the conversation deck, keeping each column mounted when its position changes.
+ * @param props - frame runtime, conversation renderer, deck state, and translated copy.
  * @returns the deck subtree.
  */
-export function PaneDeck({ panes, renderSlot, SessionProvider, useSessions, t }: PaneDeckProps): ReactNode {
-  const deck = useSyncExternalStore(panes.state.subscribe, panes.state.getSnapshot, panes.state.getSnapshot)
+export function PaneDeck({ panes, renderSlot, SessionProvider, useSessions, usePaneDeck, t }: PaneDeckProps): ReactNode {
+  const deck = usePaneDeck(state => state)
   const list = useSessions(state => state)
   const primaryId = mainSessionId(list)
+  // The empty hero adopts the first Session's DOM, including a focused draft.
+  const adopted = useRef<SessionId | undefined>(undefined)
+  if (primaryId === undefined || adopted.current === undefined) adopted.current = primaryId
   const primaryRow = primaryId === undefined ? undefined : list.byId[primaryId]
-  const primaryPath = primaryId === undefined ? undefined : sessionStorePath(primaryRow?.cwd, primaryId)
-  const project = primaryRow?.cwd === undefined ? '' : workspaceTitleOf(primaryRow.cwd)
-
-  // A conversation shown on the left must not stay duplicated as a side pane.
-  useEffect(() => {
-    panes.reconcileMain(primaryId)
-  }, [panes, primaryId])
-
-  const graph = useMemo(() => buildProjectGraph(list, primaryRow?.cwd), [list, primaryRow?.cwd])
-  const openSessionIds = deck.panes.map(pane => pane.sessionId)
+  const cwd = primaryRow?.cwd
+  const project = cwd === undefined ? '' : workspaceTitleOf(cwd)
+  useLayoutEffect(() => { panes.reconcileMain(primaryId) }, [panes, primaryId])
+  const graph = useMemo(() => buildProjectGraph(list, cwd, deck.quotes), [list, cwd, deck.quotes])
+  const titles = useMemo(() => new Map(Object.values(list.byId).filter(row => row.cwd === cwd)
+    .map(row => [row.id, row.displayTitle])), [list, cwd])
+  const projectQuotes = useMemo(() => deck.quotes.filter(link => titles.has(link.parent) && titles.has(link.child)),
+    [titles, deck.quotes])
+  const sides = deck.panes.filter(pane => pane.sessionId !== primaryId)
+  const activeId = sides.at(-1)?.sessionId ?? primaryId
+  const path = activeId === undefined ? undefined : conversationPath(graph, activeId) ?? `/${titles.get(activeId) ?? t('bar.noSession')}`
   const [graphOpen, setGraphOpen] = useState(false)
   const rowRef = useRef<HTMLDivElement>(null)
-  const sideRef = useRef<HTMLElement>(null)
-  const [sideWidth, setSideWidth] = useState<number | null>(null)
+  const [sideWidth, setSideWidth] = useState<number>()
+  const drag = useRef<{ x: number; width: number; max: number } | undefined>(undefined)
+  const twoPanes = sides.length === 1
 
-  const startResize = (event: ReactPointerEvent<HTMLDivElement>): void => {
-    event.preventDefault()
+  const startResize = (event: PointerEvent<HTMLDivElement>): void => {
     const row = rowRef.current
-    const side = sideRef.current
+    const side = event.currentTarget.nextElementSibling
     if (row === null || side === null) return
-    const startX = event.clientX
-    const startWidth = side.getBoundingClientRect().width
-    const maxWidth = Math.max(320, row.getBoundingClientRect().width - 380)
-    document.body.style.cursor = 'col-resize'
-    document.body.style.userSelect = 'none'
-    const onMove = (moveEvent: globalThis.PointerEvent): void => {
-      const next = Math.min(maxWidth, Math.max(320, startWidth - (moveEvent.clientX - startX)))
-      setSideWidth(next)
-    }
-    const onEnd = (): void => {
-      window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', onEnd)
-      document.body.style.cursor = ''
-      document.body.style.userSelect = ''
-    }
-    window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', onEnd)
+    event.preventDefault()
+    drag.current = { x: event.clientX, width: side.getBoundingClientRect().width, max: Math.max(280, row.clientWidth - 280) }
+    event.currentTarget.setPointerCapture(event.pointerId)
   }
 
-  return (
-    <div className={css.deck}>
-      <PaneTopBar
-        t={t}
-        primaryTitle={primaryRow?.displayTitle}
-        primaryPath={primaryPath}
-        paneCount={deck.panes.length + 1}
-        opening={deck.opening > 0}
-        error={deck.error}
-        graphOpen={graphOpen}
-        onNewSide={() => {
-          if (primaryId !== undefined) panes.openSide(primaryId)
-        }}
-        onToggleGraph={() => { setGraphOpen(open => !open) }}
-        onCloseAll={() => { panes.closeAll() }}
-        onDismissError={() => { panes.dismissError() }}
-      />
-      <div ref={rowRef} className={css.row} data-pane-row>
-        <section className={css.pane} data-pane-primary aria-label={t('bar.primary')}>
-          {/* The main pane inherits the root session-maybe binding: with no
-              session selected it must still render the Conversation hero. */}
-          {renderSlot('main.conversation', {})}
-        </section>
-        {deck.panes.length > 0 && (
-          <div className={css.splitter} role="separator" aria-orientation="vertical"
-            aria-label={t('bar.resize')} onPointerDown={startResize} />
-        )}
-        {deck.panes.map((pane) => {
-          const reference = panes.reference(pane.id)
-          return (
-            <section
-              key={pane.id}
-              ref={sideRef}
-              className={css.pane}
-              data-pane-side
-              aria-label={t('bar.side')}
-              style={sideWidth === null ? undefined : { width: sideWidth, flexBasis: sideWidth }}>
-              {reference === undefined
-                ? null
-                : <SessionProvider session={reference}>{renderSlot('main.conversation', {})}</SessionProvider>}
-            </section>
-          )
-        })}
-      </div>
-      {graphOpen && (
-        <ProjectGraphOverlay
-          t={t}
-          graph={graph}
-          project={project}
-          primarySessionId={primaryId}
-          openSessionIds={openSessionIds}
-          onOpen={(sessionId) => { panes.openSession(sessionId) }}
-          onClose={() => { setGraphOpen(false) }}
-        />
-      )}
+  return <div className={css.deck}>
+    <PaneTopBar t={t} primaryTitle={primaryRow?.displayTitle} primaryPath={path}
+      paneCount={sides.length + 1} columns={deck.columns} onColumns={(value) => { panes.setColumns(value) }}
+      opening={deck.opening > 0} error={deck.error} graphOpen={graphOpen}
+      onNewSide={() => { if (activeId !== undefined) panes.openSide(activeId) }}
+      onToggleGraph={() => { setGraphOpen(open => !open) }}
+      onCloseAll={() => { panes.closeAll() }} onDismissError={() => { panes.dismissError() }} />
+    <div ref={rowRef} className={css.row} data-pane-row>
+      {[{ sessionId: primaryId, id: undefined }, ...sides].map(({ sessionId, id }, index) =>
+        <Fragment key={sessionId === adopted.current ? 'hero' : `session:${sessionId}`}>
+          {twoPanes && index === 1 && <div className={css.splitter} role="separator" aria-orientation="vertical"
+            aria-label={t('bar.resize')} onPointerDown={startResize} onPointerMove={(event) => {
+              if (drag.current) setSideWidth(Math.min(drag.current.max, Math.max(280, drag.current.width + drag.current.x - event.clientX)))
+            }} onLostPointerCapture={() => { drag.current = undefined }} />}
+          <ConversationColumn primary={index === 0} reference={id === undefined ? undefined : panes.reference(id)}
+            sessionId={sessionId} width={twoPanes && index === 1 ? sideWidth : undefined} panes={panes}
+            renderSlot={renderSlot} SessionProvider={SessionProvider} t={t} jump={deck.jump} titles={titles}
+            quotes={cwd ? projectQuotes : projectQuotes.filter(link => link.parent === sessionId || link.child === sessionId)} />
+        </Fragment>)}
     </div>
-  )
+    {graphOpen && <ProjectGraphOverlay t={t} graph={graph} project={project} primarySessionId={primaryId}
+      openSessionIds={sides.map(pane => pane.sessionId)} quotes={projectQuotes}
+      onSource={(link) => { panes.openSource(link); setGraphOpen(false) }}
+      onOpen={(id) => { panes.openSession(id); setGraphOpen(false) }} onClose={() => { setGraphOpen(false) }} />}
+  </div>
 }

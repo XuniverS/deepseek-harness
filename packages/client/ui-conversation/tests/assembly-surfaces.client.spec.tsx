@@ -203,6 +203,65 @@ describe('resident composer', () => {
   })
 })
 
+describe('nested conversation columns', () => {
+  it('promotes the same mounted editor and scrollport with the unsent draft intact', async () => {
+    const runtime = await bench()
+    const first = await runtime.sessions.add({ id: 'first-side', summary: { cwd: '/proj', parentId: SID, origin: 'side' } })
+    const second = await runtime.sessions.add({ id: 'nested-side', summary: { cwd: '/proj', parentId: first, origin: 'side' } })
+    vi.spyOn(runtime.sessions, 'fork').mockResolvedValueOnce(first).mockResolvedValueOnce(second)
+    const view = runtime.renderRoot()
+    const openSide = (): void => { fireEvent.click(view.getByRole('button', { name: '新建侧边会话' })) }
+    openSide()
+    const firstSide = await waitFor(() => {
+      const pane = view.container.querySelector<HTMLElement>('[data-pane-side]')
+      expect(pane).toBeTruthy()
+      return pane!
+    })
+    const editor = firstSide.querySelector('[data-composer-input]')
+    const scroll = firstSide.querySelector<HTMLElement>('[data-conversation-scroll]')!
+    const conversation = runtime.ctx.get('conversation') as { input: unknown }
+    const shell = (conversation.input as InputHub).shell(first)
+    act(() => { shell.setDraft('keep my question') })
+    scroll.scrollTop = 37
+    openSide()
+    await waitFor(() => { expect(view.container.querySelector('[data-pane-primary]')).toBe(firstSide) })
+    expect(view.container.querySelector('[data-pane-primary] [data-composer-input]')).toBe(editor)
+    expect(view.container.querySelector('[data-pane-primary] [data-conversation-scroll]')).toBe(scroll)
+    expect(scroll.scrollTop).toBe(37)
+    expect(shell.snapshot.draft).toBe('keep my question')
+    expect(runtime.sessions.retainInfo(first).getSnapshot().retainedBy).toEqual({ mainView: 1 })
+    expect(view.container.querySelector('[data-pane-side]')?.getAttribute('data-pane-session')).toBe(second)
+    await runtime.dispose()
+  })
+
+  it('replaces descendants when branching from a middle column and releases the hidden sessions', async () => {
+    const runtime = await bench()
+    const ids: SessionId[] = []
+    for (const id of ['one', 'two', 'three', 'other']) {
+      ids.push(await runtime.sessions.add({ id, summary: { cwd: '/proj', origin: 'side' } }))
+    }
+    const fork = vi.spyOn(runtime.sessions, 'fork')
+    for (const id of ids) fork.mockResolvedValueOnce(id)
+    const view = runtime.renderRoot()
+    const columns = view.getByRole('combobox', { name: '窗口列数' })
+    fireEvent.change(columns, { target: { value: '4' } })
+    const open = view.getByRole('button', { name: '新建侧边会话' })
+    const sides = () => [...view.container.querySelectorAll<HTMLElement>('[data-pane-side]')]
+    for (let index = 0; index < 3; index++) {
+      fireEvent.click(open)
+      await waitFor(() => { expect(sides()).toHaveLength(index + 1) })
+    }
+    fireEvent.click(sides()[0]!.querySelector<HTMLElement>('[data-pane-action="side-chat"]')!)
+    await waitFor(() => { expect(sides().map(side => side.dataset.paneSession)).toEqual(['one', 'other']) })
+    expect(runtime.sessions.retainInfo(ids[1]!).getSnapshot().referenceCount).toBe(0)
+    expect(runtime.sessions.retainInfo(ids[2]!).getSnapshot().referenceCount).toBe(0)
+    fireEvent.change(columns, { target: { value: '2' } })
+    await waitFor(() => { expect(view.container.querySelector('[data-pane-primary]')?.getAttribute('data-pane-session')).toBe('one') })
+    expect(sides().map(side => side.dataset.paneSession)).toEqual(['other'])
+    await runtime.dispose()
+  })
+})
+
 describe('prompt rejection through the assembled composer', () => {
   it('renders the promptError alert strip and keeps the draft in the machine', async () => {
     const runtime = await SlotTestRuntime.create()

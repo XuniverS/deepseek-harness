@@ -4,8 +4,9 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { Button, IconCloseOutlineRegular, IconBranchOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import {
-  layoutProjectGraph, relationsOf, type ProjectGraph, type ProjectGraphNode, type ProjectGraphNodeBox,
+  layoutProjectGraph, relationsOf, shortenTitle, type ProjectGraph, type ProjectGraphNode, type ProjectGraphNodeBox,
 } from './project-graph.ts'
+import type { QuoteLink } from './quote-links.ts'
 import css from './ProjectGraphOverlay.module.css'
 
 /** Inputs of the project graph overlay. */
@@ -17,15 +18,11 @@ export interface ProjectGraphOverlayProps {
   readonly primarySessionId: SessionId | undefined
   /** Conversations already open in side panes. */
   readonly openSessionIds: readonly SessionId[]
+  readonly quotes: readonly QuoteLink[]
+  readonly onSource: (link: QuoteLink) => void
   readonly onOpen: (sessionId: SessionId) => void
   readonly onClose: () => void
   readonly t: TranslateNS<'conversation.panes'>
-}
-
-/** Truncate a title to the node's text budget. */
-function shortTitle(title: string, max = 15): string {
-  const points = [...title]
-  return points.length <= max ? title : `${points.slice(0, max - 1).join('')}…`
 }
 
 /**
@@ -35,6 +32,7 @@ function shortTitle(title: string, max = 15): string {
  */
 export function ProjectGraphOverlay(props: ProjectGraphOverlayProps): ReactNode {
   const [selected, setSelected] = useState<SessionId | undefined>(props.primarySessionId)
+  const [selectedQuote, setSelectedQuote] = useState<QuoteLink>()
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
       if (event.key === 'Escape') props.onClose()
@@ -46,6 +44,8 @@ export function ProjectGraphOverlay(props: ProjectGraphOverlayProps): ReactNode 
   const boxesById = new Map(layout.boxes.map(box => [box.node.id, box]))
   const relations = relationsOf(props.graph, selected)
   const selectedNode = props.graph.nodes.find(node => node.id === selected)
+  const quotesByChild = new Map(props.quotes.map(link => [link.child, link]))
+  const selectNode = (id: SessionId): void => { setSelected(id); setSelectedQuote(undefined) }
   const canOpen = (id: SessionId): boolean =>
     id !== props.primarySessionId && !props.openSessionIds.includes(id)
 
@@ -80,7 +80,7 @@ export function ProjectGraphOverlay(props: ProjectGraphOverlayProps): ReactNode 
                   width={layout.width}
                   height={layout.height}
                   viewBox={`0 0 ${layout.width} ${layout.height}`}
-                  role="img"
+                  role="group"
                   aria-label={props.t('graph.title')}
                 >
                   <defs>
@@ -102,14 +102,25 @@ export function ProjectGraphOverlay(props: ProjectGraphOverlayProps): ReactNode 
                     const x2 = to.x
                     const y2 = to.y + to.height / 2
                     const mid = (x1 + x2) / 2
+                    const quote = quotesByChild.get(edge.to)
+                    const link = quote?.parent === edge.from ? quote : undefined
+                    const chooseLink = (): void => { setSelected(edge.to); setSelectedQuote(link) }
                     return (
                       <path
                         key={`${edge.from}-${edge.to}`}
                         className={css.link}
+                        data-quote={link === undefined ? undefined : ''}
+                        tabIndex={link === undefined ? undefined : 0}
+                        role={link === undefined ? undefined : 'button'}
+                        aria-label={link?.text}
+                        onClick={link === undefined ? undefined : chooseLink}
+                        onKeyDown={link === undefined ? undefined : (event) => {
+                          if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); chooseLink() }
+                        }}
                         d={`M ${x1} ${y1} C ${mid} ${y1}, ${mid} ${y2}, ${x2} ${y2}`}
                         markerStart="url(#pane-graph-backward)"
                         markerEnd="url(#pane-graph-forward)"
-                      />
+                      >{link === undefined ? null : <title>{link.text}</title>}</path>
                     )
                   })}
                   {layout.boxes.map(box => (
@@ -118,7 +129,7 @@ export function ProjectGraphOverlay(props: ProjectGraphOverlayProps): ReactNode 
                       box={box}
                       primary={box.node.id === props.primarySessionId}
                       selected={box.node.id === selected}
-                      onSelect={() => { setSelected(box.node.id) }}
+                      onSelect={() => { selectNode(box.node.id) }}
                       onOpen={() => { open(box.node.id) }}
                     />
                   ))}
@@ -140,6 +151,11 @@ export function ProjectGraphOverlay(props: ProjectGraphOverlayProps): ReactNode 
                           ? props.t('graph.derived')
                           : props.t('graph.depth', { depth: selectedNode.depth })}
                       </div>
+                      {selectedQuote !== undefined && <button type="button" className={css.quoteDetail}
+                        onClick={() => { props.onSource(selectedQuote) }}>
+                        <span>{selectedQuote.text}</span>
+                        <strong>{props.t('quote.source')}</strong>
+                      </button>}
                       <RelationList
                         heading={props.t('graph.forward')}
                         hint={props.t('graph.forwardHint')}
@@ -148,7 +164,7 @@ export function ProjectGraphOverlay(props: ProjectGraphOverlayProps): ReactNode 
                         canOpen={canOpen}
                         openLabel={props.t('graph.open')}
                         onOpen={open}
-                        onSelect={setSelected}
+                        onSelect={selectNode}
                       />
                       <RelationList
                         heading={props.t('graph.backward')}
@@ -158,7 +174,7 @@ export function ProjectGraphOverlay(props: ProjectGraphOverlayProps): ReactNode 
                         canOpen={canOpen}
                         openLabel={props.t('graph.open')}
                         onOpen={open}
-                        onSelect={setSelected}
+                        onSelect={selectNode}
                       />
                       {canOpen(selectedNode.id) && (
                         <Button size="sm" variant="primary" className={css.openButton}
@@ -194,7 +210,7 @@ function GraphNode({ box, primary, selected, onSelect, onOpen }: {
       transform={`translate(${box.x} ${box.y})`}
     >
       <rect className={css.nodeRect} width={box.width} height={box.height} rx={10} ry={10} />
-      <text className={css.nodeTitle} x={12} y={21}>{shortTitle(box.node.title)}</text>
+      <text className={css.nodeTitle} x={12} y={21}>{shortenTitle(box.node.title, 15)}</text>
       <text className={css.nodeMeta} x={12} y={39}>{primary ? '◆ ' : ''}{box.node.id.slice(0, 18)}</text>
     </g>
   )

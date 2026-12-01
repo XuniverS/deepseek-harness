@@ -67,6 +67,10 @@ The existing semantic `DraftSnapshot` retains quote text and clipboard-coordinat
 
 `UiConversation.interactions` owns plugin registrations for selected-text and context-menu gestures. A registration supplies a synchronous handler whose ID selects its keyed Slot component; plugins use the Slot injection mechanism for rendering. Handlers call `open()` to display and call `preventDefault()` separately when replacing a browser default. Chat supplies DOM selections and local layout; original source data and Markdown offsets are not inferred from DOM positions.
 
+Select a passage in a committed user message or assistant reply and choose **Ask in side chat**. The new conversation inherits context through that message and opens with the excerpt in its draft. You can repeat this in any column. The deck defaults to two columns and also supports three or four. When the visible columns fill, opening a deeper chat shifts the conversation chain left. The header shows the conversation titles along the active branch.
+
+Within the same project, matching passages in conversation transcripts carry a violet highlight. Clicking a highlight opens the linked conversations and their sources. External links keep their normal click action. The project graph shows forward links to children and backward links to parents. The source card takes you to the exact excerpt in its original message. Desktop stores excerpt text and source coordinates in the local renderer profile.
+
 <a id="shell-and-standard-props"></a>
 ## Shell and standard props
 

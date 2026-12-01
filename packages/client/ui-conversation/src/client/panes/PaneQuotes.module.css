@@ -1,0 +1,45 @@
+.menu {
+  position: fixed;
+  z-index: 1000;
+  display: grid;
+  gap: 4px;
+  max-width: min(250px, calc(100vw - 16px));
+  max-height: 160px;
+  padding: 4px;
+  overflow: auto;
+  border: 1px solid var(--dsw-alias-border-l3);
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-base);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 20%);
+}
+
+.relation { display: grid; }
+.relation + .relation { border-block-start: 1px solid var(--dsw-alias-border-l3); }
+.menu button { overflow-wrap: anywhere; }
+
+.selectionActions {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--dsw-alias-border-l3);
+  border-radius: 8px;
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-bg-base);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 20%);
+}
+
+.menu button, .selectionActions button, .sourceCard {
+  padding: 5px 10px;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  text-align: start;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.menu button:hover, .selectionActions button:hover, .sourceCard:hover { background: #a578ed36; }
+.menu button:disabled, .selectionActions button:disabled { opacity: 0.55; cursor: wait; }
+.sourceCard { display: block; width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-inline-start: 2px solid #a578ed; background: #a578ed20; }

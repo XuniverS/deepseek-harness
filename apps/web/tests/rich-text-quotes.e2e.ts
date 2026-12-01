@@ -418,7 +418,7 @@ describe.skipIf(MODE === 'record')('web e2e: rich-text quotes', () => {
       element.dispatchEvent(new Event('scroll'))
     })
     await expect.poll(() => quoteAction.isVisible()).toBe(false)
-    expect(await page.locator('[data-text-interaction-surface] button').count()).toBe(1)
+    expect(await page.locator('[data-text-interaction-surface] button').filter({ hasText: /^Quote text$/ }).count()).toBe(1)
     await source.scrollIntoViewIfNeeded()
     await expect.poll(() => quoteAction.isVisible()).toBe(true)
     await quoteAction.click()
@@ -520,7 +520,7 @@ describe.skipIf(MODE === 'record')('web e2e: rich-text quotes', () => {
       return element.getBoundingClientRect().top >= composer.getBoundingClientRect().top
     })).toBe(true)
     await expect.poll(() => quoteAction.isVisible()).toBe(false)
-    expect(await page.locator('[data-text-interaction-surface] button').count()).toBe(1)
+    expect(await page.locator('[data-text-interaction-surface] button').filter({ hasText: /^Quote text$/ }).count()).toBe(1)
     await page.locator('[data-conversation-scroll]').evaluate((element, top) => { element.scrollTop = top }, beforeComposerScroll)
     await expect.poll(() => quoteAction.isVisible()).toBe(true)
     await quoteAction.click()
