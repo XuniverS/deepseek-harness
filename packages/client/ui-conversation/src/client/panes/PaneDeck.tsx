@@ -67,15 +67,18 @@ export function PaneDeck({ panes, renderSlot, SessionProvider, useSessions, useP
   const cwd = primaryRow?.cwd
   const project = cwd === undefined ? '' : workspaceTitleOf(cwd)
   useLayoutEffect(() => { panes.reconcileMain(primaryId) }, [panes, primaryId])
-  const graph = useMemo(() => buildProjectGraph(list, cwd, deck.quotes), [list, cwd, deck.quotes])
+  const [graphOpen, setGraphOpen] = useState(false)
+  const lineage = useMemo(() => buildProjectGraph(list, cwd, deck.quotes), [list, cwd, deck.quotes])
+  const graph = useMemo(() => graphOpen && deck.unlinkedChildren.length > 0
+    ? buildProjectGraph(list, cwd, deck.quotes, deck.unlinkedChildren) : lineage,
+  [graphOpen, list, cwd, deck.quotes, deck.unlinkedChildren, lineage])
   const titles = useMemo(() => new Map(Object.values(list.byId).filter(row => row.cwd === cwd)
     .map(row => [row.id, row.displayTitle])), [list, cwd])
   const projectQuotes = useMemo(() => deck.quotes.filter(link => titles.has(link.parent) && titles.has(link.child)),
     [titles, deck.quotes])
   const sides = deck.panes.filter(pane => pane.sessionId !== primaryId)
   const activeId = sides.at(-1)?.sessionId ?? primaryId
-  const path = activeId === undefined ? undefined : conversationPath(graph, activeId) ?? `/${titles.get(activeId) ?? t('bar.noSession')}`
-  const [graphOpen, setGraphOpen] = useState(false)
+  const path = activeId === undefined ? undefined : conversationPath(lineage, activeId) ?? `/${titles.get(activeId) ?? t('bar.noSession')}`
   const rowRef = useRef<HTMLDivElement>(null)
   const [sideWidth, setSideWidth] = useState<number>()
   const drag = useRef<{ x: number; width: number; max: number } | undefined>(undefined)
