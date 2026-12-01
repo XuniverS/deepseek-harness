@@ -10,11 +10,14 @@
 
 ## 执行本机校验安装
 
-主工作树打包成功后，在该工作树运行下列命令。安装工具位于本机工具目录，随同目录的配置审计脚本一起维护。它会核对应用内的构建 SHA 和签名，并在真实安装前用独立配置副本预演。
+在主工作树打包前采集个人配置基线，将清单路径传给安装工具。工具会核对应用内的构建 SHA 和签名，检查打包期间的用户数据，并在真实安装前用独立配置副本预演。
 
 ```sh
+release_tools="${DSH_BUILD_TOOLS:-$(dirname "$(git rev-parse --show-toplevel)")/dsh-build-tools}"
+before_build="$(python3 "$release_tools/begin-update.py")" || exit 1
+PATH="$release_tools/node_modules/.bin:$PATH" pnpm run package:desktop:mac:arm64:unsigned || exit 1
 app=apps/desktop/.desktop-build/targets/mac-arm64/unsigned-artifacts/mac-arm64/DSH.app
-python3 "$DSH_BUILD_TOOLS/install-verified.py" "$app" "$(git rev-parse master)"
+python3 "$release_tools/install-verified.py" "$app" "$(git rev-parse master)" "$before_build"
 ```
 
 ## 个人配置和安装
