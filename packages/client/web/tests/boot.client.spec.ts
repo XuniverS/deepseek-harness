@@ -270,6 +270,7 @@ describe('plugin activation', () => {
         entries: entries.map(row => row.id),
       }],
     }
+    const ready = Promise.withResolvers<undefined>()
     const registrations = new Map<string, ClientBundleRegistration>([
       ['/consumer.js', {
         id: 'consumer',
@@ -278,6 +279,10 @@ describe('plugin activation', () => {
           apply: (ctx: Context) => {
             expect(ctx.modules).toBeDefined()
             events.push('consumer')
+            ctx.on('ui-renderer/before-mount', (hint) => {
+              hint('Loading settings…')
+              return ready.promise
+            })
           },
         }),
       }],
@@ -303,12 +308,23 @@ describe('plugin activation', () => {
       },
     })
 
-    await entry.run()
-
-    expect(target.mode).toBe('live')
-    expect(events).toEqual(['consumer', 'mount'])
-    expect(container.textContent).toBe('mounted')
-    await entry.dispose()
+    const spinner = container.querySelector('[data-dsh-boot-spinner]')
+    expect(spinner).not.toBeNull()
+    const run = entry.run()
+    try {
+      await vi.waitFor(() => { expect(container.textContent).toContain('Loading settings…') })
+      expect(container.querySelector('[data-dsh-boot-spinner]')).toBe(spinner)
+      expect(events).toEqual(['consumer'])
+      ready.resolve(undefined)
+      await run
+      expect(target.mode).toBe('live')
+      expect(events).toEqual(['consumer', 'mount'])
+      expect(container.textContent).toBe('mounted')
+    } finally {
+      ready.resolve(undefined)
+      await run
+      await entry.dispose()
+    }
   })
 })
 

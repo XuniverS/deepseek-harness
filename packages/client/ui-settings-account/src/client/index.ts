@@ -275,6 +275,19 @@ export function apply(ctx: Context): void {
       ctx.configForms.describe(),
     )
     ctx.effect(() => () => { controller.dispose() }, 'account: desktop onboarding lifetime')
+    ctx.remoteAccess.whenAccess('account/watch', () => {
+      const ready = Promise.withResolvers<void>()
+      const stop = ctx.on('ui-renderer/before-mount', async (showStatus) => {
+        if (controller.state.getSnapshot().status !== 'loading') return
+        showStatus(t('onboardingLoading'))
+        const unsubscribe = controller.state.subscribe(() => {
+          if (controller.state.getSnapshot().status !== 'loading') ready.resolve()
+        })
+        try { await ready.promise }
+        finally { unsubscribe() }
+      })
+      return () => { stop(); ready.resolve() }
+    })
     ctx.effect(() => {
       const refreshCredentials = () => { controller.invalidateCredentials() }
       const disposers = [

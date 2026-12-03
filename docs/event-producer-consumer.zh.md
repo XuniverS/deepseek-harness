@@ -149,6 +149,7 @@
 | `send` | - | [`im`](../packages/experimental/im) |
 | `slots/changed` | `ui-renderer` (`emit`) | - |
 | `theme/change` | `ui-theme` (`emit`) | `ui-layout`, `ui-theme` |
+| `ui-renderer/before-mount` | [`web`](../packages/web/web) (`parallel`) | - |
 <!-- END GENERATED event-producer-consumer:undeclared -->
 
 Maintenance mode: generated: Cordis event declarations and producer/listener edges are resolved from the repository TypeScript Program.

@@ -632,6 +632,31 @@ for (const native of [false, true]) it(`exposes desktop progress actions and dis
   expect(mock.remote.account.getBalance).not.toHaveBeenCalled()
 }, 60_000)
 
+for (const result of ['ready', 'error', 'unload']) it(`keeps the Desktop boot page through the initial settings read until ${result}`, async ({ start, mock }) => {
+  vi.stubGlobal('dshDesktop', {})
+  const read = Promise.withResolvers<undefined>()
+  onTestFinished(() => { read.resolve(undefined) })
+  mock.remote.settings.describe.mockImplementation(async () => {
+    await read.promise
+    if (result === 'error') throw new Error('offline')
+    return ok({ writable: true, hasDocument: true, namespaces: [] })
+  })
+  const c = await start()
+  const hint = vi.fn()
+  const revealed = vi.fn()
+  const pending = c.ctx.parallel('ui-renderer/before-mount', hint).then(revealed)
+  await vi.waitFor(() => { expect(hint).toHaveBeenCalledOnce() })
+  expect(revealed).not.toHaveBeenCalled()
+  if (result === 'unload') await c.unload(SELF)
+  else read.resolve(undefined)
+  await pending
+  read.resolve(undefined)
+  expect(revealed).toHaveBeenCalledOnce()
+  hint.mockClear()
+  await c.ctx.parallel('ui-renderer/before-mount', hint)
+  expect(hint).not.toHaveBeenCalled()
+}, 60_000)
+
 it('applies API-key defaults through the desktop slot and shared configuration owners', async ({ start, mock }) => {
   vi.stubGlobal('dshDesktop', {})
   const values: Record<string, object> = {
