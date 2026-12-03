@@ -46,6 +46,39 @@ describe('project conversation graph', () => {
     expect(graph.nodes.find(node => node.id === 'c')?.depth).toBe(2)
   })
 
+  it('hides inherited-only sides and archived leaves while keeping the lineage of submitted sides', () => {
+    const side = (id: string, parentId: string, promptAt: number, updatedAt: number): SessionSummary =>
+      row(id, {
+        cwd: '/proj',
+        origin: 'side',
+        parentId: parentId as SessionId,
+        updatedAt,
+        projectionValues: { sessionListMetadata: { blank: false, lastPromptAt: promptAt } },
+      })
+    const state = list([
+      row('root', { cwd: '/proj' }),
+      row('archived-leaf', { cwd: '/proj' }),
+      side('discarded', 'root', 10, 20),
+      side('discarded-child', 'discarded', 10, 30),
+      side('source', 'root', 10, 40),
+      side('submitted', 'source', 50, 50),
+      side('imported', 'root', 60, 60),
+      row('unknown-side', { cwd: '/proj', origin: 'side', parentId: 'root' as SessionId }),
+    ])
+    const graph = buildProjectGraph(state, '/proj', [], [], {
+      archivedSessionIds: ['root', 'archived-leaf'] as SessionId[],
+    })
+    expect(graph.nodes.map(node => node.id)).toEqual(['root', 'imported', 'source', 'unknown-side', 'submitted'])
+    expect(graph.edges).toEqual([
+      { from: 'root', to: 'imported' },
+      { from: 'root', to: 'source' },
+      { from: 'root', to: 'unknown-side' },
+      { from: 'source', to: 'submitted' },
+    ])
+    const withDraft = buildProjectGraph(state, '/proj', [], [], { activeDraftId: 'discarded-child' as SessionId })
+    expect(conversationPath(withDraft, 'discarded-child' as SessionId)).toBe('/root/discarded/discarded-child')
+  })
+
   it('separates derived conversations from their sources', () => {
     const graph = buildProjectGraph(list([
       row('a', { cwd: '/proj' }),

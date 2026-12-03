@@ -205,20 +205,20 @@ describe('resident composer', () => {
 })
 
 describe('nested conversation columns', () => {
-  it('keeps a draft child’s title path while its quote has no confirmed graph edge', async () => {
+  it('keeps a draft child’s title path without listing the unused side in the graph', async () => {
     const child = 'child' as SessionId
     saveQuoteRecord(localStorage, { state: 'pending', link: {
       parent: SID, child, seq: 1, source: 0, turn: 1, start: 0, end: 4, text: 'etcd', raw: 'etcd',
     } })
     const runtime = await bench()
-    await runtime.sessions.add({ id: child, summary: { displayTitle: 'etcd', cwd: '/proj', parentId: SID, origin: 'side' } })
+    await runtime.sessions.add({ id: child, summary: { displayTitle: 'etcd', cwd: '/proj', parentId: SID, origin: 'side', blank: true } })
     const view = runtime.renderRoot()
     act(() => { runtime.ctx.uiWorkspace.openSession(child) })
     await waitFor(() => { expect(view.container.querySelector('[data-pane-path]')?.textContent).toBe('/S/etcd') })
     fireEvent.click(view.getByRole('button', { name: '项目图谱' }))
     const graph = view.getByRole('dialog')
     expect(within(graph).getByText('S')).toBeTruthy()
-    expect(within(graph).getAllByText('etcd').length).toBeGreaterThan(0)
+    expect(within(graph).queryByText('etcd')).toBeNull()
     expect(graph.querySelector('path[marker-end]')).toBeNull()
     await runtime.dispose()
   })

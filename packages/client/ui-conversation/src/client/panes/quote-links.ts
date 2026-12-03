@@ -51,7 +51,7 @@ export function decodeQuoteLink(value: unknown): QuoteLink | undefined {
 }
 
 /**
- * Load links and draft provenance from the same per-child key so promotion is atomic.
+ * Load links and draft source locations from the same per-child key so promotion is atomic.
  * @param storage - profile storage.
  * @returns valid, uniquely addressed records.
  */
