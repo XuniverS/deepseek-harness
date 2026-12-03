@@ -56,7 +56,7 @@ const workspaceState = (
 
 const ALLOWED: HostObservable<boolean> = createSnapshotStore(true)
 
-async function bench(access: 'fake' | 'static' = 'fake') {
+async function bench(access: 'fake' | 'static' = 'fake', isLoopback = true) {
   const ctx = new Context()
   const commands = new Map<string, ShortcutCommand>()
   ctx.provide('shortcuts', {
@@ -160,7 +160,7 @@ async function bench(access: 'fake' | 'static' = 'fake') {
   } as never)
   const pickDirectory = vi.fn(() => Promise.resolve({ ok: true as const, value: '/projects/picked' }))
   const directoryPicker = { pick: pickDirectory }
-  Object.assign(new TestRemote(ctx), { directoryPicker })
+  Object.assign(new TestRemote(ctx), { directoryPicker, $host: { home: undefined, isLoopback } })
   ctx.provide('remote.directoryPicker', directoryPicker as never)
   const locale = new LocaleRuntime(ctx)
   // These specs assert the shipped Chinese copy. There is no jsdom `window`
@@ -900,6 +900,30 @@ describe('ui-workspace apply', () => {
     await picker.createWorkspace({ path: '/tmp/project' })
     expect(b.create).toHaveBeenCalledWith({ path: '/tmp/project' })
   })
+
+  it.each([
+    { desktop: true, isLoopback: true, expectNamed: true },
+    { desktop: true, isLoopback: false, expectNamed: false },
+    { desktop: false, isLoopback: true, expectNamed: false },
+  ])('offers name-only creation only from the local desktop (desktop=$desktop local=$isLoopback)',
+    async ({ desktop, isLoopback, expectNamed }) => {
+      if (desktop) {
+        vi.stubGlobal('__DSH_DIRECTORY_PICKER__', { pick: vi.fn() })
+        onTestFinished(() => { vi.unstubAllGlobals() })
+      }
+      const b = await bench('fake', isLoopback)
+      declare(b.slots, 'sidebar.workspaces', 'conversation.hero.workspace')
+      await b.ctx.plugin({ inject: [...inject], apply }, syncedConfig({ recentViewLimit: 10 })).await()
+      const browser = faceOf(b.slots.entries('sidebar.workspaces')[0]!) as WorkspaceBrowserInjected
+      const picker = faceOf(b.slots.entries('conversation.hero.workspace')[0]!) as WorkspacePickerInjected
+      expect(browser.createNamedWorkspace !== undefined).toBe(expectNamed)
+      expect(picker.createNamedWorkspace !== undefined).toBe(expectNamed)
+      if (expectNamed) {
+        await expect(browser.createNamedWorkspace?.('Desktop')).resolves.toMatchObject({ path: '/projects/Desktop' })
+        await expect(picker.createNamedWorkspace?.('Picker')).resolves.toMatchObject({ path: '/projects/Picker' })
+        expect(b.create.mock.calls).toEqual([[{ name: 'Desktop' }], [{ name: 'Picker' }]])
+      }
+    })
 
   it('declares the browser child slots and reports directory-flow occupancy per surface', async () => {
     const b = await bench()

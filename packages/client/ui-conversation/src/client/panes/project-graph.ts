@@ -55,22 +55,28 @@ export interface ProjectRelations {
   readonly backward: readonly ProjectGraphNode[]
 }
 
+interface ProjectGraphOptions {
+  readonly activeDraftId?: SessionId | undefined
+  readonly archivedSessionIds?: readonly SessionId[]
+}
+
 /**
  * Build a project forest from excerpt links and recorded Session lineage.
  * @param list - Session catalog with live titles.
  * @param cwd - active project directory.
  * @param quotes - locally recorded excerpt links.
  * @param unlinkedChildren - excerpt forks whose selection has not been used in a question.
+ * @param options - optional breadcrumb session and archives omitted unless needed for visible ancestry.
  * @returns the project in breadth-first order, with matching forward and backward edges.
  */
 export function buildProjectGraph(list: SessionListState, cwd: string | undefined, quotes: readonly QuoteLink[] = [],
-  unlinkedChildren: readonly SessionId[] = []): ProjectGraph {
+  unlinkedChildren: readonly SessionId[] = [], options: ProjectGraphOptions = {}): ProjectGraph {
   if (!cwd) return { nodes: [], edges: [] }
   const unlinked = new Set(unlinkedChildren)
   const links = new Map(quotes.map(link => [link.child, link]))
   const rows = list.ids.flatMap((id) => {
     const row = list.byId[id]
-    return row?.cwd === cwd && row.origin !== 'subagent' && (!row.blank || row.origin === 'side' || links.has(id)) ? [row] : []
+    return row?.cwd === cwd && row.origin !== 'subagent' ? [row] : []
   })
   const byId = new Map(rows.map(row => [row.id, row]))
   const parents = new Map<SessionId, SessionId>()
@@ -97,6 +103,22 @@ export function buildProjectGraph(list: SessionListState, cwd: string | undefine
     for (const member of path) visited.add(member)
   }
 
+  const archived = new Set(options.archivedSessionIds)
+  const visible = new Set<SessionId>()
+  for (const row of rows) {
+    const lastPromptAt = row.projectionValues?.sessionListMetadata?.lastPromptAt
+    // The Host starts summary activity at creation. A strictly earlier prompt belongs to the inherited prefix.
+    const engaged = row.origin === 'side' && lastPromptAt !== undefined
+      ? row.running || (lastPromptAt !== null && lastPromptAt >= row.updatedAt)
+      : !row.blank
+    if (row.id !== options.activeDraftId && (archived.has(row.id) || (!engaged && !links.has(row.id)))) continue
+    let cursor: SessionId | undefined = row.id
+    while (cursor !== undefined && !visible.has(cursor)) {
+      visible.add(cursor)
+      cursor = parents.get(cursor)
+    }
+  }
+
   const children = new Map<SessionId, SessionId[]>()
   const queue: { id: SessionId; depth: number }[] = []
   const nodes: ProjectGraphNode[] = []
@@ -106,6 +128,7 @@ export function buildProjectGraph(list: SessionListState, cwd: string | undefine
     return (left?.seq ?? 0) - (right?.seq ?? 0) || (left?.start ?? 0) - (right?.start ?? 0) || a.localeCompare(b)
   })
   for (const id of ids) {
+    if (!visible.has(id)) continue
     const parent = parents.get(id)
     if (parent === undefined) queue.push({ id, depth: 0 })
     else {

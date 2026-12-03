@@ -89,6 +89,7 @@ function mount(
   items: readonly WorkspaceView[] = [workspace('alpha', 'Alpha')],
   createWorkspace = vi.fn(),
   occupancy = occupancySource(),
+  createNamedWorkspace?: (name: string) => Promise<WorkspaceView>,
 ) {
   const onPick = vi.fn()
   const onClose = vi.fn()
@@ -112,6 +113,7 @@ function mount(
       onPick={onPick}
       onClose={onClose}
       createWorkspace={createWorkspace}
+      {...createNamedWorkspace === undefined ? {} : { createNamedWorkspace }}
       useDirectoryFlow={occupancy.useDirectoryFlow}
       renderSlot={renderSlot}
       t={t}
@@ -136,6 +138,41 @@ function chooseAdd(): void {
 }
 
 describe('WorkspacePicker', () => {
+  it('creates a local project from its name without opening a directory picker', async () => {
+    const project = workspace('new-project', '新项目')
+    const createNamedWorkspace = vi.fn().mockResolvedValue(project)
+    const b = mount([workspace('alpha')], vi.fn(), occupancySource(false), createNamedWorkspace)
+    fireEvent.click(screen.getByRole('menuitem', { name: '新建项目' }))
+    const input = screen.getByRole('textbox', { name: '项目名称' })
+    expect(screen.queryByTestId('directory-flow')).toBeNull()
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '创建' }).disabled).toBe(true)
+    fireEvent.change(input, { target: { value: '  新项目  ' } })
+    fireEvent.compositionStart(input)
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(createNamedWorkspace).not.toHaveBeenCalled()
+    fireEvent.compositionEnd(input)
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(b.onPick).toHaveBeenCalledWith(project.workspaceId))
+    expect(createNamedWorkspace).toHaveBeenCalledExactlyOnceWith('新项目')
+    expect(b.createWorkspace).not.toHaveBeenCalled()
+  })
+
+  it('keeps the local name dialog available when the Host rejects a duplicate', async () => {
+    const createNamedWorkspace = vi.fn().mockRejectedValue(Object.assign(new Error('raw conflict'), {
+      name: 'WorkspaceCreateError',
+      rpcError: { code: 'workspace/name-conflict' },
+    }))
+    const b = mount([workspace('alpha')], vi.fn(), occupancySource(), createNamedWorkspace)
+    fireEvent.click(screen.getByRole('menuitem', { name: '新建项目' }))
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: '项目名称' })
+    fireEvent.change(input, { target: { value: '已存在项目' } })
+    fireEvent.click(screen.getByRole('button', { name: '创建' }))
+    expect((await screen.findByRole('alert')).textContent).toBe('已存在名为“已存在项目”的工作区。')
+    expect(input.value).toBe('已存在项目')
+    expect(b.onPick).not.toHaveBeenCalled()
+    expect(b.createWorkspace).not.toHaveBeenCalled()
+  })
+
   it('shows the sole workspace without search and clears a query when the list shrinks', () => {
     const alpha = workspace('alpha', 'Alpha')
     const beta = workspace('beta', 'Beta')

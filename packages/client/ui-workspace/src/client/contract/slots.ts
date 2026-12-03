@@ -18,9 +18,8 @@
  * entry, present only while the hole is occupied) and the adoption
  * semantics (`createWorkspace({ path })`, the retryable error dialog,
  * Choose again); the occupant owns everything between `open` and the picked path,
- * including creating a new directory to hand back. That occupant-owned
- * creation is why adding a workspace has a single route: an unoccupied hole
- * leaves the surface with no add affordance at all.
+ * including creating a new directory to hand back. Local desktop project
+ * creation uses a name dialog and a Host-managed directory.
  * Three holes exist because the menu surfaces are independent declarations
  * and a hole has exactly one declaring entry or Factory — they carry the
  * same owner contract and the same occupant.
@@ -258,7 +257,7 @@ export type DirectoryFlowSlotName =
  * Directory-picking share every trigger surface consumes. Occupancy rides the
  * inject face's reserved `hooks` compartment: the renderer binds the source
  * into the `useDirectoryFlow` selector hook, so an empty hole hides the
- * "Add workspace…" entry reactively and the surface withdraws an open
+ * folder-adoption entry reactively and the surface withdraws an open
  * flow whose occupant unloaded mid-interaction (nobody is left to cancel).
  */
 export type DirectoryPickingInjected = {
@@ -336,6 +335,8 @@ export type WorkspaceBrowserInjected = {
   unarchiveSession: (sessionId: SessionId) => Promise<void>
   /** Adopt a picked host directory as a real Workspace before targeting a Session. */
   createWorkspace: (input: { path: string }) => Promise<WorkspaceView>
+  /** Create a named project on the local desktop Host, when available. */
+  createNamedWorkspace?: ((name: string) => Promise<WorkspaceView>) | undefined
 }
 
 /** The browser's declared viewing store handle, shared with the row actions that write view state. */
@@ -553,6 +554,8 @@ export type WorkspaceBrowserProps =
 export type WorkspacePickerInjected = DirectoryPickingInjected & {
   /** Adopt a picked host directory as a real Workspace before targeting a Session. */
   createWorkspace: (input: { path: string }) => Promise<WorkspaceView>
+  /** Create a named project on the local desktop Host, when available. */
+  createNamedWorkspace?: ((name: string) => Promise<WorkspaceView>) | undefined
 }
 
 /**

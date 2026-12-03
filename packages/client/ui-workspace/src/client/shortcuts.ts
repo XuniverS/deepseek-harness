@@ -55,6 +55,7 @@ export function createWorkspaceShortcutControls(): WorkspaceShortcutControls {
  * @param archiveSession - shared archive action, including running-work confirmation and notices.
  * @param reportForkFailure - publish a classified failure through the frame-wide notice channel.
  * @param markSession - shared reading action; only failed writes raise a notice.
+ * @param namedWorkspace - the local desktop can create a project without a picker.
  */
 export function installWorkspaceShortcuts(
   ctx: Context,
@@ -63,11 +64,12 @@ export function installWorkspaceShortcuts(
   archiveSession: (sessionId: SessionId) => void,
   reportForkFailure: (reason: 'unavailable' | 'failed') => void,
   markSession: (sessionId: SessionId, unread: boolean) => void,
+  namedWorkspace = false,
 ): void {
   const t = ctx.locale.bind('workspace')
   const current = () => Object.values(ctx.sessions.list.getSnapshot().byId)
     .find(row => (row.retainedBy.mainView ?? 0) > 0)
-  const addReason = () => ctx.slots.entries('sidebar.workspaces.directoryFlow').length === 0
+  const addReason = () => !namedWorkspace && ctx.slots.entries('sidebar.workspaces.directoryFlow').length === 0
     ? t('shortcut.noPicker')
     : controls.state.getSnapshot().directoryBusy ? t('shortcut.directoryBusy') : null
   const register = (id: string, label: () => string, aliases: string[], code: string,
@@ -84,7 +86,8 @@ export function installWorkspaceShortcuts(
     () => ({ status: 'handled', run: () => { navigation.startSession() } }))
   register('session.search', () => t('search.sessions.aria'), ['search sessions'], 'KeyK', ['primary'], ['primary', 'alt'],
     () => ({ status: 'handled', run: controls.search }))
-  register('workspace.add', () => t('workspace.add'), ['add workspace', 'open folder'], 'KeyO', ['primary'], ['primary', 'alt'],
+  register('workspace.add', () => t(namedWorkspace ? 'project.create' : 'workspace.add'), ['add workspace', 'open folder'],
+    'KeyO', ['primary'], ['primary', 'alt'],
     () => {
       const reason = addReason()
       return reason === null ? { status: 'handled', run: controls.add } : { status: 'blocked', reason }

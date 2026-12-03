@@ -5,9 +5,8 @@
  * registration and by WorkspacePickerFactory for the `workspace.picker`
  * Factory. Directory picking itself lives in the composed flow package's
  * slot occupant (see the contract module doc): this core only opens the flow,
- * adopts the picked path, and owns the error surface. Adding a workspace has
- * exactly one route — pick a host directory, new or existing — because the
- * occupant's own create-folder affordance already covers creating one.
+ * adopts the picked path, and owns the error surface. The local desktop
+ * uses a project name dialog with Host-managed directory creation.
  */
 import type { ReactElement, ReactNode, RefObject } from 'react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -15,7 +14,7 @@ import {
   Button, IconFolderCloseRegular, IconPlusOutlineRegular, Menu, Modal, type MenuEntry,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {
-  WorkspaceId, WorkspaceSnapshot, WorkspaceView,
+  WorkspaceCreateError, WorkspaceId, WorkspaceSnapshot, WorkspaceView,
 } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import { workspaceDisplayTitle } from '@deepseek-ai/dsh-api-workspace-controller/default-workspace'
 import type { SnapshotSelectorHook } from '@deepseek-ai/dsh-client-ui-slots/client'
@@ -39,6 +38,8 @@ export interface WorkspacePickFlowProps {
   useWorkspaces: <S>(selector: (state: WorkspaceSnapshot) => S) => S
   /** Adopt a picked host directory as a real Workspace. */
   createWorkspace: (input: { path: string }) => Promise<WorkspaceView>
+  /** Create a named project in the local desktop's managed directory. */
+  createNamedWorkspace?: ((name: string) => Promise<WorkspaceView>) | undefined
   /** Bound occupancy selector hook for this surface's directory-flow hole (empty leaves the surface with no add action). */
   useDirectoryFlow: SnapshotSelectorHook<boolean>
   /** Render this surface's directory-flow hole with the owner conversation (the entry's narrowed renderSlot). */
@@ -68,6 +69,7 @@ export function WorkspacePickFlow({
   anchorRef,
   useWorkspaces,
   createWorkspace,
+  createNamedWorkspace,
   useDirectoryFlow,
   renderDirectoryFlow,
   onPick,
@@ -88,11 +90,17 @@ export function WorkspacePickFlow({
   const [modalError, setModalError] = useState<string | null>(null)
   const [flowOpen, setFlowOpen] = useState(false)
   const [pickingFolder, setPickingFolder] = useState(false)
+  const [nameOpen, setNameOpen] = useState(false)
+  const [nameDraft, setNameDraft] = useState('')
+  const [nameError, setNameError] = useState<string | null>(null)
+  const [creating, setCreating] = useState(false)
+  const composing = useRef(false)
+  const name = nameDraft.trim()
   // One picking interaction at a time: while the flow is open (native chooser
   // pending, browse dialog up) or its pick is being adopted, every other
   // menu action stays disabled — a late outcome must not race a concurrent
   // selection or adoption.
-  const flowBusy = flowOpen || pickingFolder
+  const flowBusy = flowOpen || pickingFolder || nameOpen
   useEffect(() => { onBusyChange?.(flowBusy) }, [flowBusy, onBusyChange])
 
   // The occupied hole gates the picking affordance: with no composed flow the
@@ -108,8 +116,9 @@ export function WorkspacePickFlow({
   useEffect(() => {
     if (flowOpen && !flowAvailable) setFlowOpen(false)
   }, [flowOpen, flowAvailable])
-  const addEntries: MenuEntry[] = flowAvailable
-    ? [{ id: ADD_WORKSPACE, label: t('menu.addWorkspace'), icon: <IconPlusOutlineRegular size={16} />, disabled: flowBusy }]
+  const addEntries: MenuEntry[] = createNamedWorkspace !== undefined || flowAvailable
+    ? [{ id: ADD_WORKSPACE, label: t(createNamedWorkspace === undefined ? 'menu.addWorkspace' : 'project.create'),
+      icon: <IconPlusOutlineRegular size={16} />, disabled: flowBusy }]
     : []
   // With workspaces listed, the add action pins below the scroll region
   // (divider + always visible); otherwise it IS the menu.
@@ -149,9 +158,7 @@ export function WorkspacePickFlow({
       disabled: flowBusy,
     }))
     : addEntries
-  // Nothing listed and nothing to add with (a composition that mounts this
-  // package without any directory-picker): an empty popover would claim a
-  // choice that does not exist, so the anchor gesture shows nothing at all.
+  // A surface with no workspaces or available creation route has no menu.
   const menuIsEmpty = !pinAdd && addEntries.length === 0
 
   const closeModal = (): void => {
@@ -177,6 +184,35 @@ export function WorkspacePickFlow({
     setFlowOpen(true)
   }, [onClose])
 
+  const openCreateFlow = useCallback((): void => {
+    if (createNamedWorkspace === undefined) {
+      openDirectoryFlow()
+      return
+    }
+    onClose()
+    composing.current = false
+    setNameDraft('')
+    setNameError(null)
+    setNameOpen(true)
+  }, [createNamedWorkspace, onClose, openDirectoryFlow])
+
+  const submitName = (): void => {
+    if (createNamedWorkspace === undefined || creating || name === '') return
+    setCreating(true)
+    setNameError(null)
+    createNamedWorkspace(name).then((workspace) => {
+      setCreating(false)
+      setNameOpen(false)
+      onPick(workspace.workspaceId)
+    }).catch((error: unknown) => {
+      setCreating(false)
+      const code = error instanceof Error && error.name === 'WorkspaceCreateError'
+        ? (error as WorkspaceCreateError).rpcError.code : undefined
+      setNameError(code === 'workspace/name-conflict' ? t('conflict.named', { name })
+        : code === 'gateway/bad-request' ? t('project.invalidName') : t('project.createFailed'))
+    })
+  }
+
   // A menu exists to disambiguate between targets. With no workspaces listed
   // and the add action the only entry left, the anchor gesture IS that action:
   // a one-row popover would cost a click and offer nothing to choose between.
@@ -190,8 +226,8 @@ export function WorkspacePickFlow({
   // `flowBusy` gates this exactly as it disables the equivalent menu entry: a
   // pick still being adopted owns the surface until it settles.
   useEffect(() => {
-    if (open && addIsTheOnlyEntry && !flowBusy) openDirectoryFlow()
-  }, [open, addIsTheOnlyEntry, flowBusy, openDirectoryFlow])
+    if (open && addIsTheOnlyEntry && !flowBusy) openCreateFlow()
+  }, [open, addIsTheOnlyEntry, flowBusy, openCreateFlow])
 
   /** Owner side of the flow conversation: adopt keeps the flow open (busy) until the Host answers. */
   const flowOwner: DirectoryFlowOwnerProps = {
@@ -211,7 +247,7 @@ export function WorkspacePickFlow({
 
   const handleSelect = (id: string): void => {
     if (id === ADD_WORKSPACE) {
-      openDirectoryFlow()
+      openCreateFlow()
       return
     }
     onPick(id as WorkspaceId)
@@ -242,6 +278,36 @@ export function WorkspacePickFlow({
       {open && !addIsTheOnlyEntry && !menuIsEmpty && workspaceSnapshot.phase === 'pending' && <div className={css.menuStatus} role="status">{t('picker.loading')}</div>}
       {renderDirectoryFlow(flowOwner)}
       <Modal
+        open={nameOpen}
+        onClose={() => { if (!creating) setNameOpen(false) }}
+        closeLabel={t('close')}
+        title={t('project.create')}
+        footer={(
+          <>
+            <Button variant="outline" className={css.modalAction} disabled={creating} onClick={() => { setNameOpen(false) }}>{t('cancel')}</Button>
+            <Button variant="primary" className={css.modalAction} disabled={creating || name === ''} onClick={submitName}>{t('project.confirmCreate')}</Button>
+          </>
+        )}
+      >
+        <input
+          type="text"
+          className={css.nameInput}
+          value={nameDraft}
+          aria-label={t('project.name')}
+          data-modal-autofocus
+          disabled={creating}
+          onChange={(event) => { setNameDraft(event.target.value); setNameError(null) }}
+          onCompositionStart={() => { composing.current = true }}
+          onCompositionEnd={() => { composing.current = false }}
+          onKeyDown={(event) => {
+            if (event.key !== 'Enter' || composing.current || event.nativeEvent.isComposing) return
+            event.preventDefault()
+            submitName()
+          }}
+        />
+        {nameError !== null && <div className={css.modalError} role="alert">{nameError}</div>}
+      </Modal>
+      <Modal
         open={errorOpen}
         onClose={closeModal}
         closeLabel={t('close')}
@@ -267,11 +333,14 @@ export function WorkspacePickFlow({
  */
 type PickerSurfaceProps = Pick<
   WorkspacePickFlowProps,
-  't' | 'open' | 'anchorRef' | 'useWorkspaces' | 'createWorkspace' | 'useDirectoryFlow' | 'selectedId' | 'onPick' | 'onClose'
+  't' | 'open' | 'anchorRef' | 'useWorkspaces' | 'createWorkspace' | 'createNamedWorkspace'
+  | 'useDirectoryFlow' | 'selectedId' | 'onPick' | 'onClose'
 >
 
 function surfaceFlow(
-  { t, open, anchorRef, useWorkspaces, createWorkspace, useDirectoryFlow, selectedId, onPick, onClose }: PickerSurfaceProps,
+  {
+    t, open, anchorRef, useWorkspaces, createWorkspace, createNamedWorkspace, useDirectoryFlow, selectedId, onPick, onClose,
+  }: PickerSurfaceProps,
   renderDirectoryFlow: WorkspacePickFlowProps['renderDirectoryFlow'],
 ): ReactElement {
   return (
@@ -281,6 +350,7 @@ function surfaceFlow(
       anchorRef={anchorRef}
       useWorkspaces={useWorkspaces}
       createWorkspace={createWorkspace}
+      createNamedWorkspace={createNamedWorkspace}
       useDirectoryFlow={useDirectoryFlow}
       renderDirectoryFlow={renderDirectoryFlow}
       selectedId={selectedId}

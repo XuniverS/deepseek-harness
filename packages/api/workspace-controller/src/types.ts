@@ -33,8 +33,10 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
   interface RemoteErrorDetailsMap {
     /** The requested directory cannot back a Workspace. */
     'workspace/invalid-path': { readonly path: string }
-    /** Another Workspace already uses the requested name. */
+    /** A directory or Workspace already uses the requested name. */
     'workspace/name-conflict': { readonly name: string }
+    /** Named project creation is restricted to the local Desktop owner. */
+    'workspace/local-create-unavailable': {}
     /**
      * The Session still has running work — its own turn, a subagent, a
      * background job, or an active schedule — so archiving was refused
@@ -61,10 +63,8 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
   }
 }
 
-/** Existing directory requested for Workspace adoption. */
-export interface WorkspaceCreateRequest {
-  readonly path: string
-}
+/** Adopt an existing directory or create a new Desktop project by its directory name. */
+export type WorkspaceCreateRequest = { readonly path: string } | { readonly name: string }
 
 /** Created or previously registered Workspace. */
 export interface WorkspaceCreateValue {
