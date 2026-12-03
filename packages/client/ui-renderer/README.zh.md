@@ -29,6 +29,8 @@ kind: "package-reference"
 
 ### 挂载做什么
 
+启动内核在将启动页交给渲染器前触发 `ui-renderer/before-mount`。监听器在首次读取结束或卸载时解除等待。
+
 `mount(container)` 同步安装已物化模块的样式，在存在启动 DOM 时 hydrate，然后渲染应用。返回的 disposer 先卸载 React 再释放样式。每个 renderer 实例持有一个活动挂载；同时第二次挂载会被拒绝，旧 disposer 不会移除后续挂载。插件销毁也会释放活动挂载。渲染器执行唯一的上下文级 `renderSlot('root')`，根占用方拥有产品布局。
 
 ### 对业务插件

@@ -42,6 +42,12 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
 declare module '@deepseek-ai/cordis' {
   interface Events {
     /**
+     * Keep the original boot page until initial UI state settles.
+     * @mode parallel
+     * @param showStatus - update the hint below the running spinner.
+     */
+    'ui-renderer/before-mount'(showStatus: (text: string) => void): Promise<void>
+    /**
      * An ordinary Slot declaration or entry registration set changed. Factory
      * definitions publish through `subscribeFactory()` instead.
      * @mode emit

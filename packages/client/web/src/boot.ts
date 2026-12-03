@@ -94,6 +94,8 @@ export class AppWebEntry {
           if (state !== 'failed') this.page.setState(name, state)
         },
       })
+      await ctx.parallel('ui-renderer/before-mount', (text) => { this.page.setStatus(text) })
+      if (this.ctx !== ctx) return
       // The shell owns the one watcher that keeps Electron's window drag rects in
       // step with the rows that own them (electron#32341), so no chrome row has to
       // know that trap. It installs before the first mount, so the surface the

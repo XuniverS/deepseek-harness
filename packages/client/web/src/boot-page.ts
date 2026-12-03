@@ -45,6 +45,15 @@ export class BootPage {
   }
 
   /**
+   * Update the boot message without restarting the animation.
+   * @param text - localized status.
+   */
+  setStatus(text: string): void {
+    this.hint.setAttribute('role', 'status')
+    this.hint.textContent = text
+  }
+
+  /**
    * Set the number of loader entries represented by the progress arc.
    * @param total - Complete boot roster size.
    */
