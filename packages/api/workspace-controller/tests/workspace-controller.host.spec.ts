@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -37,6 +37,7 @@ const roots: Context[] = []
 const tempDirs: string[] = []
 
 afterEach(async () => {
+  vi.unstubAllEnvs()
   await Promise.all(roots.splice(0).map(ctx => ctx.fiber.dispose()))
   for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
@@ -52,7 +53,7 @@ function deferred<T>(): Deferred<T> {
   return { promise, resolve }
 }
 
-async function harness(options: { systemDocuments?: boolean } = {}) {
+async function harness(options: { systemDocuments?: boolean; localProjects?: boolean } = {}) {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'dsh-workspace-controller-')))
   tempDirs.push(root)
   const ctx = new Context()
@@ -72,7 +73,10 @@ async function harness(options: { systemDocuments?: boolean } = {}) {
     resources: { register: vi.fn(() => dispose) },
   } as never)
   new RemoteAccessService(ctx)
-  const controller = new WorkspaceController(ctx, options.systemDocuments === true ? {} : { documentsDirectory: root })
+  const controller = new WorkspaceController(ctx, {
+    ...(options.systemDocuments === true ? {} : { documentsDirectory: root }),
+    ...(options.localProjects === undefined ? {} : { localProjects: options.localProjects }),
+  })
   return { controller, ctx, root, storageDomain }
 }
 
@@ -117,6 +121,97 @@ async function nextFrame(
 }
 
 describe('WorkspaceController commands', () => {
+  it('creates and registers one named directory under the desktop account home', async () => {
+    const { controller, root } = await harness({ localProjects: true })
+    vi.stubEnv('HOME', root)
+    vi.stubEnv('USERPROFILE', root)
+    const path = join(root, 'dsh', '财务项目')
+    await expect(controller.create({ name: ' 财务项目 ' })).resolves.toMatchObject({
+      created: true,
+      workspace: { path, title: '财务项目', sessionIds: [] },
+    })
+    expect(existsSync(path)).toBe(true)
+    await expect(controller.create({ name: '财务项目' })).rejects.toMatchObject({ code: 'workspace/name-conflict' })
+  })
+
+  it('rejects traversal and unsupported names without preparing a project directory', async () => {
+    const { controller, root } = await harness({ localProjects: true })
+    vi.stubEnv('HOME', root)
+    vi.stubEnv('USERPROFILE', root)
+    for (const name of [' ', '.', '..', '../outside', 'nested/leaf', 'nested\\leaf', 'C:drive', 'NUL', 'ending.']) {
+      await expect(controller.create({ name })).rejects.toMatchObject({ code: 'gateway/bad-request' })
+    }
+    expect(existsSync(join(root, 'dsh'))).toBe(false)
+  })
+
+  it('refuses symlinked project roots and conflicts at the child path', async () => {
+    const { controller, ctx, root } = await harness({ localProjects: true })
+    vi.stubEnv('HOME', root)
+    vi.stubEnv('USERPROFILE', root)
+    const outside = stageDir(root, 'outside')
+    const projects = join(root, 'dsh')
+    symlinkSync(outside, projects, 'junction')
+    await expect(controller.create({ name: 'escape' })).rejects.toMatchObject({ code: 'workspace/invalid-path' })
+    expect(existsSync(join(outside, 'escape'))).toBe(false)
+    unlinkSync(projects)
+    mkdirSync(projects)
+    symlinkSync(outside, join(projects, 'escape'), 'junction')
+    await expect(controller.create({ name: 'escape' })).rejects.toMatchObject({ code: 'workspace/name-conflict' })
+    expect(ctx.workspaceRegistry.list()).toEqual([])
+  })
+
+  it('removes its own empty directory after a definite registration failure', async () => {
+    const { controller, ctx, root } = await harness({ localProjects: true })
+    vi.stubEnv('HOME', root)
+    vi.stubEnv('USERPROFILE', root)
+    vi.spyOn(ctx.workspaceRegistry, 'create').mockRejectedValueOnce(new Error('storage unavailable'))
+    await expect(controller.create({ name: 'retry' })).rejects.toMatchObject({ code: 'workspace/invalid-path' })
+    expect(existsSync(join(root, 'dsh', 'retry'))).toBe(false)
+    expect(ctx.workspaceRegistry.list()).toEqual([])
+    await expect(controller.create({ name: 'retry' })).resolves.toMatchObject({ created: true })
+  })
+
+  it('keeps named creation disabled outside the configured desktop Host', async () => {
+    const { controller, root } = await harness()
+    vi.stubEnv('HOME', root)
+    vi.stubEnv('USERPROFILE', root)
+    await expect(controller.create({ name: 'remote' })).rejects.toMatchObject({ code: 'workspace/local-create-unavailable' })
+    expect(existsSync(join(root, 'dsh'))).toBe(false)
+  })
+
+  it('rejects named creation for a non-owner and ambiguous calls before filesystem writes', async () => {
+    const { controller, ctx, root } = await harness({ localProjects: true })
+    vi.stubEnv('HOME', root)
+    vi.stubEnv('USERPROFILE', root)
+    const guest = followerContext(ctx, { kind: 'test-guest', guest: 'other' }).workspaceController
+    await expect(guest.create({ name: 'private' })).rejects.toMatchObject({ code: 'workspace/local-create-unavailable' })
+    await expect(controller.create({ name: 'ambiguous', path: root })).rejects.toMatchObject({ code: 'gateway/bad-request' })
+    expect(existsSync(join(root, 'dsh'))).toBe(false)
+  })
+
+  it('keeps an existing sibling directory unchanged when creating by name is refused', async () => {
+    const { controller, ctx, root } = await harness({ localProjects: true })
+    vi.stubEnv('HOME', root)
+    vi.stubEnv('USERPROFILE', root)
+    const path = stageDir(join(root, 'dsh'), 'existing')
+    const marker = stageDir(path, 'keep')
+    await expect(controller.create({ name: 'existing' })).rejects.toMatchObject({ code: 'workspace/name-conflict' })
+    expect(existsSync(marker)).toBe(true)
+    expect(ctx.workspaceRegistry.list()).toEqual([])
+  })
+
+  it('initializes the desktop first-use Workspace inside the local projects directory', async () => {
+    const { controller, root } = await harness({ localProjects: true })
+    vi.stubEnv('HOME', root)
+    vi.stubEnv('USERPROFILE', root)
+    const path = join(root, 'dsh', DEFAULT_WORKSPACE_DIRECTORY)
+    await expect(controller.initializeDefault(new AbortController().signal)).resolves.toMatchObject({
+      workspace: { path, title: DEFAULT_WORKSPACE_DIRECTORY, sessionIds: [] },
+    })
+    expect(existsSync(path)).toBe(true)
+    expect(existsSync(join(root, 'deepseek-harness'))).toBe(false)
+  })
+
   it('serializes concurrent path adoption and preserves an existing title', async () => {
     const { controller, root } = await harness()
     const path = stageDir(root, 'alpha')

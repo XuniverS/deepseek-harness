@@ -2,13 +2,14 @@
 
 import { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
+import { principalOf, Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@deepseek-ai/dsh-api-remote-access'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { WorkspaceCommands } from './commands.ts'
 import { DirectoryPickerController } from './directory-picker.ts'
 import { WorkspaceFeed, workspaceView } from './feed.ts'
 import { defaultWorkspaceDirectory, validateDocumentsDirectory } from './default-directory.ts'
+import { localDefaultWorkspaceDirectory } from './local-project-directory.ts'
 import type {
   WorkspaceArchiveSessionRequest,
   WorkspaceArchiveValue,
@@ -39,6 +40,8 @@ export interface Config {
   documentsDirectory?: string
   /** Maximum duration of the operating system's Documents lookup. */
   documentsLookupTimeoutMs?: number
+  /** Enable account-local projects under ~/dsh for the Desktop profile. */
+  localProjects?: boolean
 }
 
 /** Directory policy after schema defaults have been applied. */
@@ -58,6 +61,7 @@ export class WorkspaceController extends TypertRemoteService {
   static Config: z<Config, ResolvedConfig> = z.object({
     documentsDirectory: z.string(),
     documentsLookupTimeoutMs: z.natural().min(1).default(10_000),
+    localProjects: z.boolean(),
   })
 
   private readonly config: ResolvedConfig
@@ -83,13 +87,24 @@ export class WorkspaceController extends TypertRemoteService {
   }
 
   /**
-   * Create or idempotently resolve one Workspace over an existing directory.
-   * @param request - directory path to register.
+   * Adopt an existing directory or create a new Desktop project under the account home.
+   * @param request - existing directory path or one new directory name.
    * @returns the Workspace and whether this call created it.
    */
   @Remote('create')
   create(request: WorkspaceCreateRequest): Promise<WorkspaceCreateValue> {
-    return this.commands.create(request)
+    if ('path' in request) {
+      if ('name' in request) {
+        return Promise.reject(new RemoteError('gateway/bad-request', 'Choose a directory path or a project name', {}))
+      }
+      return this.commands.create(request)
+    }
+    if (this.config.localProjects !== true || principalOf(this.ctx.invocation) !== undefined) {
+      return Promise.reject(new RemoteError(
+        'workspace/local-create-unavailable', 'Only the local Desktop owner may create a project by name', {},
+      ))
+    }
+    return this.commands.createLocal(request.name)
   }
 
   /**
@@ -103,6 +118,7 @@ export class WorkspaceController extends TypertRemoteService {
   @Remote('initializeDefault')
   async initializeDefault(signal: AbortSignal): Promise<WorkspaceValue | undefined> {
     const workspace = await this.ctx.workspaceRegistry.initializeDefault(async () => {
+      if (this.config.localProjects === true) return await localDefaultWorkspaceDirectory(signal)
       const timeout = AbortSignal.timeout(this.config.documentsLookupTimeoutMs)
       return await defaultWorkspaceDirectory(
         this.config.documentsDirectory, AbortSignal.any([signal, timeout]),

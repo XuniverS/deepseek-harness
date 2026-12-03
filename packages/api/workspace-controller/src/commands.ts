@@ -13,10 +13,10 @@ import {
 } from '@deepseek-ai/dsh-workspace'
 import { RemoteError, remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
 import { workspaceView } from './feed.ts'
+import { createLocalProjectDirectory, normalizeProjectName } from './local-project-directory.ts'
 import type {
   WorkspaceArchiveSessionRequest,
   WorkspaceArchiveValue,
-  WorkspaceCreateRequest,
   WorkspaceCreateValue,
   WorkspaceDeleteRequest,
   WorkspaceDeleteValue,
@@ -43,7 +43,7 @@ export class WorkspaceCommands {
    * @param request - directory path to register.
    * @returns the Workspace and whether this call created it.
    */
-  create(request: WorkspaceCreateRequest): Promise<WorkspaceCreateValue> {
+  create(request: { readonly path: string }): Promise<WorkspaceCreateValue> {
     return this.enqueue(async () => {
       try {
         const existing = await this.ctx.workspaceRegistry.resolveByPath(request.path)
@@ -61,6 +61,24 @@ export class WorkspaceCommands {
           { cause: error },
         )
       }
+    })
+  }
+
+  /**
+   * Create a fresh local directory and register it as a Workspace.
+   * @param requestedName - one directory name.
+   * @returns the newly created Workspace.
+   */
+  createLocal(requestedName: string): Promise<WorkspaceCreateValue> {
+    return this.enqueue(async () => {
+      const name = normalizeProjectName(requestedName)
+      if (this.ctx.workspaceRegistry.list().some(workspace => workspace.title === name)) {
+        throw new RemoteError('workspace/name-conflict', `Workspace name '${name}' is already in use`, { name })
+      }
+      return await createLocalProjectDirectory(name, async (path) => {
+        const workspace = await this.ctx.workspaceRegistry.create(path, name)
+        return { workspace: workspaceView(workspace), created: true }
+      })
     })
   }
 

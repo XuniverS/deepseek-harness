@@ -5729,8 +5729,8 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     methods: [
       {
         signature: '@Remote(\'create\') create(request: WorkspaceCreateRequest): Promise<WorkspaceCreateValue>',
-        description: 'Create or idempotently resolve one Workspace over an existing directory.',
-        parameters: [{ name: 'request', description: 'directory path to register.' }],
+        description: 'Adopt an existing directory or create a new Desktop project under the account home.',
+        parameters: [{ name: 'request', description: 'existing directory path or one new directory name.' }],
         returns: 'the Workspace and whether this call created it.',
       },
       {
@@ -12950,7 +12950,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'WorkspaceCreateRequest',
-    declaration: 'export interface WorkspaceCreateRequest {\n    readonly path: string;\n}',
+    declaration: 'export type WorkspaceCreateRequest = {\n    readonly path: string;\n} | {\n    readonly name: string;\n};',
   },
   {
     name: 'WorkspaceCreateValue',

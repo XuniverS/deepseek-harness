@@ -191,6 +191,11 @@ export function apply(ctx: Context, config: SyncedConfig<WorkspaceNavigationConf
     subscribe: listener => ctx.slots.subscribe(hole, listener),
   })
   const browserFlowSource = flowSource('sidebar.workspaces.directoryFlow')
+  // The directory bridge identifies the desktop renderer. Only its local Host creates named projects.
+  const createNamedWorkspace: WorkspacePickerInjected['createNamedWorkspace'] =
+    '__DSH_DIRECTORY_PICKER__' in globalThis && ctx.remote.$host.isLoopback
+      ? name => workspaces.create({ name })
+      : undefined
   const hostInfo: HostObservable<RemoteHostFacts> = {
     getSnapshot: () => ctx.remote.$host,
     subscribe: listener => ctx.on('connection/reset', listener),
@@ -272,7 +277,7 @@ export function apply(ctx: Context, config: SyncedConfig<WorkspaceNavigationConf
     unarchiveSession,
   })
   installWorkspaceShortcuts(ctx, uiWorkspace, shortcutControls, archiveInjected().archiveSession,
-    (reason) => { notify({ kind: 'shortcutForkFailed', reason }) }, markSession)
+    (reason) => { notify({ kind: 'shortcutForkFailed', reason }) }, markSession, createNamedWorkspace !== undefined)
   const archiveConfirmInjected = (): SessionArchiveConfirmInjected => ({
     hooks: { archiveRequest },
     settleSessionArchive: () => { archiveRequest.set(null) },
@@ -364,6 +369,7 @@ export function apply(ctx: Context, config: SyncedConfig<WorkspaceNavigationConf
     },
     unarchiveSession: async (sessionId) => { await uiWorkspace.unarchiveSession(sessionId) },
     createWorkspace: input => workspaces.create(input),
+    createNamedWorkspace,
     requestSearch: shortcutControls.search,
     requestAddWorkspace: shortcutControls.add,
     closeAddWorkspace: shortcutControls.closeAdd,
@@ -373,6 +379,7 @@ export function apply(ctx: Context, config: SyncedConfig<WorkspaceNavigationConf
   })
   const pickerInjected = (directoryFlow: HostObservable<boolean>) => (): WorkspacePickerInjected => ({
     createWorkspace: input => workspaces.create(input),
+    createNamedWorkspace,
     hooks: { directoryFlow },
   })
   // Each registration declares its owned children in the same call; slot

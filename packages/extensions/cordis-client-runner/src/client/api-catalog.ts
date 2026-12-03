@@ -400,8 +400,8 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Workspace Controller\'s Client service face.',
     methods: [
       {
-        signature: 'create(input: { path: string }): Promise<WorkspaceView>',
-        description: 'Register an existing path as a Workspace.',
+        signature: 'create(input: WorkspaceCreateRequest): Promise<WorkspaceView>',
+        description: 'Register an existing path or create a named Desktop project.',
         parameters: [{ name: 'input', description: 'Host create payload.' }],
         returns: 'the created or idempotently resolved Workspace.',
       },
@@ -1138,6 +1138,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'UseFactorySlot',
     declaration: 'export type UseFactorySlot<F extends keyof SlotFactoryMap & string> = <N extends FactoryLocalNameOf<F>>(name: N, fallback: FactoryLocalComponent<F, N>) => SlotComponent<FactoryLocalInputPropsOf<F, N>>;',
+  },
+  {
+    name: 'WorkspaceCreateRequest',
+    declaration: 'export type WorkspaceCreateRequest = {\n    readonly path: string;\n} | {\n    readonly name: string;\n};',
   },
   {
     name: 'WorkspaceView',

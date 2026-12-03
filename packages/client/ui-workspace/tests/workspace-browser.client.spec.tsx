@@ -2101,6 +2101,22 @@ describe('WorkspaceBrowser', () => {
     expect(screen.getByText('alpha')).toBeTruthy()
   })
 
+  it('starts a session in a local project created from the sidebar plus button', async () => {
+    const created = workspace('created', [])
+    const createNamedWorkspace = vi.fn(async () => created)
+    const b = mount({
+      useDirectoryFlow: bindSnapshotSelector({ getSnapshot: () => false, subscribe: () => () => {} }),
+      createNamedWorkspace,
+    })
+    fireEvent.click(screen.getByRole('button', { name: '新建项目' }))
+    fireEvent.change(screen.getByRole('textbox', { name: '项目名称' }), { target: { value: '本地项目' } })
+    fireEvent.click(screen.getByRole('button', { name: '创建' }))
+    await waitFor(() => { expect(b.props.startSession).toHaveBeenCalledWith(created.workspaceId, { clearPreviousDraft: false }) })
+    expect(createNamedWorkspace).toHaveBeenCalledExactlyOnceWith('本地项目')
+    expect(b.props.createWorkspace).not.toHaveBeenCalled()
+    expect(screen.queryByTestId('directory-flow')).toBeNull()
+  })
+
   it('uses the full expanded Workspace section when resolving a Workspace drop half', () => {
     const insertWorkspaceBefore = vi.fn(async () => {})
     const sessions = sessionState(Array.from({ length: 5 }, (_, index) => summary(`beta-${index}`, index)))
