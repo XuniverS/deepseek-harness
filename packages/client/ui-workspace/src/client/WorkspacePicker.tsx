@@ -161,10 +161,10 @@ export function WorkspacePickFlow({
   // A surface with no workspaces or available creation route has no menu.
   const menuIsEmpty = !pinAdd && addEntries.length === 0
 
-  const closeModal = (): void => {
+  const closeModal = useCallback((): void => {
     setErrorOpen(false)
     setModalError(null)
-  }
+  }, [])
 
   /** Adopt a picked directory; failures land in the folder-error dialog (Choose again reopens the flow). */
   const adoptDirectory = (path: string): Promise<void> =>
@@ -196,7 +196,11 @@ export function WorkspacePickFlow({
     setNameOpen(true)
   }, [createNamedWorkspace, onClose, openDirectoryFlow])
 
-  const submitName = (): void => {
+  const closeName = useCallback((): void => {
+    if (!creating) setNameOpen(false)
+  }, [creating])
+
+  const submitName = useCallback((): void => {
     if (createNamedWorkspace === undefined || creating || name === '') return
     setCreating(true)
     setNameError(null)
@@ -211,7 +215,7 @@ export function WorkspacePickFlow({
       setNameError(code === 'workspace/name-conflict' ? t('conflict.named', { name })
         : code === 'gateway/bad-request' ? t('project.invalidName') : t('project.createFailed'))
     })
-  }
+  }, [createNamedWorkspace, creating, name, onPick, t])
 
   // A menu exists to disambiguate between targets. With no workspaces listed
   // and the add action the only entry left, the anchor gesture IS that action:
@@ -245,13 +249,13 @@ export function WorkspacePickFlow({
     },
   }
 
-  const handleSelect = (id: string): void => {
+  const handleSelect = useCallback((id: string): void => {
     if (id === ADD_WORKSPACE) {
       openCreateFlow()
       return
     }
     onPick(id as WorkspaceId)
-  }
+  }, [onPick, openDirectoryFlow])
 
   return (
     <>
@@ -279,12 +283,12 @@ export function WorkspacePickFlow({
       {renderDirectoryFlow(flowOwner)}
       <Modal
         open={nameOpen}
-        onClose={() => { if (!creating) setNameOpen(false) }}
+        onClose={closeName}
         closeLabel={t('close')}
         title={t('project.create')}
         footer={(
           <>
-            <Button variant="outline" className={css.modalAction} disabled={creating} onClick={() => { setNameOpen(false) }}>{t('cancel')}</Button>
+            <Button variant="outline" className={css.modalAction} disabled={creating} onClick={closeName}>{t('cancel')}</Button>
             <Button variant="primary" className={css.modalAction} disabled={creating || name === ''} onClick={submitName}>{t('project.confirmCreate')}</Button>
           </>
         )}
